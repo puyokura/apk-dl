@@ -196,6 +196,9 @@ fn cmd_sources(o: &Opts) -> CliResult {
 
 fn cmd_search(o: &Opts) -> CliResult {
     let query = o.first()?;
+    if query.trim().is_empty() {
+        return Err((2, "検索語が空です".into()));
+    }
     let mut all: Vec<App> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
 

@@ -191,7 +191,7 @@ fn call_tool(req: &Value, id: Value) -> Value {
     let result = match name {
         "search" => {
             let q = str_of(&args, "query");
-            if q.is_empty() {
+            if q.trim().is_empty() {
                 Err("query が空です".to_string())
             } else {
                 let source = {

@@ -25,7 +25,10 @@ pub struct LightIndex {
 
 impl LightIndex {
     pub fn search(&self, query: &str, limit: usize) -> Vec<Entry> {
-        let q = query.to_lowercase();
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Vec::new();
+        }
         let mut hits: Vec<&Entry> = self
             .entries
             .iter()
