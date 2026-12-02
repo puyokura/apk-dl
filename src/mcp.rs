@@ -238,6 +238,7 @@ fn do_search(query: &str, source: &str, limit: usize) -> Result<Value, String> {
         "izzy" => vec!["izzy"],
         "aptoide" => vec!["aptoide"],
         "apkpure" => return Err("apkpure は 403 により停止中です".into()),
+        "play" => return Err("play は未対応です。認証トークンが必要です".into()),
         "all" => vec!["fdroid", "izzy", "aptoide"],
         other => return Err(format!("未知の取得元: {other}")),
     };

@@ -374,16 +374,9 @@ pub fn light_index(source: &str, force: bool) -> Result<LightIndex, FetchError> 
     Ok(idx)
 }
 
-/// 生の索引バイト列の指紋。長さと先頭・末尾の和で足りる。
+/// 生の索引バイト列の指紋。
 fn signature(raw: &[u8]) -> String {
-    let head = raw.get(..16.min(raw.len())).unwrap_or(&[]);
-    let tail = raw.get(raw.len().saturating_sub(16)..).unwrap_or(&[]);
-    format!(
-        "{}-{}-{}",
-        raw.len(),
-        head.iter().map(|b| *b as u32).sum::<u32>(),
-        tail.iter().map(|b| *b as u32).sum::<u32>()
-    )
+    http::sha256_hex(raw)
 }
 
 /// 索引からパッケージを 1 件引く。

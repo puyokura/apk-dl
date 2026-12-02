@@ -89,6 +89,19 @@ fn truncate(s: &str, n: usize) -> String {
     }
 }
 
+/// バイト列の SHA-256。索引の同一性判定に使う。
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(bytes);
+    let d = h.finalize();
+    let mut s = String::with_capacity(64);
+    for b in d.iter() {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
 pub fn url_key(url: &str) -> String {
     let mut h = Sha256::new();
     h.update(url.as_bytes());

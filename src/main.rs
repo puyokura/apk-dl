@@ -506,6 +506,12 @@ fn sources_of(source: &str) -> Result<Vec<&'static str>, (i32, String)> {
                     .into(),
             ))
         }
+        "play" => {
+            return Err((
+                1,
+                "play は未対応です。Google Play の取得には認証トークンが必要です".into(),
+            ))
+        }
         other => return Err((2, format!("未知の取得元: {other}")))
     })
 }
