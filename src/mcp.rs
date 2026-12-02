@@ -202,7 +202,14 @@ fn call_tool(req: &Value, id: Value) -> Value {
             if pkg.is_empty() {
                 Err("package が空です".to_string())
             } else {
-                do_download(&pkg, &arg_source(&args), &arg_version(&args), &str_or(&args, "out", "."))
+                let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+                do_download(
+                    &pkg,
+                    &arg_source(&args),
+                    &arg_version(&args),
+                    &str_or(&args, "out", "."),
+                    dry,
+                )
             }
         }
         "sources" => Ok(json!([
@@ -316,11 +323,11 @@ fn do_info(pkg: &str, source: &str, version: &str) -> Result<Value, String> {
     serde_json::to_value(items).map_err(|e| e.to_string())
 }
 
-fn do_download(pkg: &str, source: &str, version: &str, out: &str) -> Result<Value, String> {
+fn do_download(pkg: &str, source: &str, version: &str, out: &str, dry: bool) -> Result<Value, String> {
     let asset = crate::resolve_asset(pkg, source, version, false).map_err(|(_, m)| m)?;
     let dl = crate::download::Options {
         out_dir: std::path::PathBuf::from(out),
-        dry_run: false,
+        dry_run: dry,
         progress: crate::download::Progress::Off,
         no_verify: false,
     };
