@@ -225,16 +225,17 @@ fn cmd_search(o: &Opts) -> CliResult {
 fn cmd_info(o: &Opts) -> CliResult {
     let pkg = o.first()?;
     let mut items: Vec<App> = Vec::new();
+    let mut version_missing: Option<String> = None;
     for source in sources_of(&o.source)? {
         let r = match source {
             "fdroid" | "izzy" => fdroid::lookup(source, pkg, o.force)
                 .map_err(|e| e.message())
-                .map(|p| {
-                    p.map(|pp| {
-                        let v = pp.version(&o.version);
-                        pp.to_app(v).into_iter().collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
+                .and_then(|found| match found {
+                    None => Ok(Vec::new()),
+                    Some(pp) => match pp.to_app_for(&o.version) {
+                        Some(app) => Ok(vec![app]),
+                        None => Err(format!("{pkg} に版 {} がありません", o.version)),
+                    },
                 }),
             "aptoide" => aptoide::version_of(pkg, &o.version).map_err(|e| e.message()),
             _ => Err(format!("未対応の取得元: {source}")),
@@ -242,11 +243,16 @@ fn cmd_info(o: &Opts) -> CliResult {
         match r {
             Ok(mut v) => items.append(&mut v),
             Err(e) => {
-                if o.source != "all" {
+                if e.contains("に版 ") {
+                    version_missing = Some(e);
+                } else if o.source != "all" {
                     return Err((4, format!("{source}: {e}")));
                 }
             }
         }
+    }
+    if let Some(m) = version_missing {
+        return Err((1, m));
     }
     if items.is_empty() {
         return Err((1, format!("{pkg} が見つかりません")));

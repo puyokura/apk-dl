@@ -84,6 +84,12 @@ impl Package {
         self.versions.iter().find(|v| v.version_name == w)
     }
 
+    /// 指定版のアプリ表現。`want` が `latest` 以外で見つからないときは None。
+    pub fn to_app_for(&self, want: &str) -> Option<App> {
+        let v = self.version(want)?;
+        self.to_app(Some(v))
+    }
+
     pub fn to_app(&self, v: Option<&Version>) -> Option<App> {
         let ver = v.or_else(|| self.latest())?;
         let base = match self.source.as_str() {

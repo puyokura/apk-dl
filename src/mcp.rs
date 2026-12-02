@@ -274,8 +274,9 @@ fn do_info(pkg: &str, source: &str, version: &str) -> Result<Value, String> {
         match s {
             "fdroid" | "izzy" => {
                 if let Ok(Some(p)) = crate::fdroid::lookup(s, pkg, false) {
-                    if let Some(app) = p.to_app(p.version(version)) {
-                        items.push(app);
+                    match p.to_app_for(version) {
+                        Some(app) => items.push(app),
+                        None => return Err(format!("{pkg} に版 {version} がありません")),
                     }
                 }
             }
