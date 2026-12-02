@@ -1,0 +1,12 @@
+# 検体と解析副産物（履歴に入れない）
+/apk/
+/analysis/
+/work/
+/tmp/
+
+# ビルド生成物
+/target/
+
+# 作業用
+/AGENTS.md
+/hs_err*.log
