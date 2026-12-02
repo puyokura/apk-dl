@@ -91,7 +91,7 @@ apk-dl mcp
 
 `apk-dl mcp` は stdio で JSON-RPC を話す。実装済みメソッドは `initialize`、`tools/list`、`tools/call`、`ping`。
 
-ツールは `search`、`info`、`download`、`sources`、`doctor` の 5 つ。
+ツールは `search`、`info`、`versions`、`download`、`sources`、`doctor` の 6 つ。
 
 ```json
 {

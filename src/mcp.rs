@@ -143,6 +143,19 @@ fn tools() -> Value {
             }
         },
         {
+            "name":"versions",
+            "description":"パッケージの版一覧を返す。",
+            "inputSchema":{
+                "type":"object",
+                "properties":{
+                    "package":{"type":"string"},
+                    "source":{"type":"string"},
+                    "limit":{"type":"integer","description":"件数の上限。既定 20"}
+                },
+                "required":["package"]
+            }
+        },
+        {
             "name":"download",
             "description":"APK を取得して保存先のパスを返す。",
             "inputSchema":{
@@ -195,6 +208,15 @@ fn call_tool(req: &Value, id: Value) -> Value {
                 Err("package が空です".to_string())
             } else {
                 do_info(&pkg, &arg_source(&args), &arg_version(&args))
+            }
+        }
+        "versions" => {
+            let pkg = str_of(&args, "package");
+            if pkg.is_empty() {
+                Err("package が空です".to_string())
+            } else {
+                let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(20) as usize;
+                do_versions(&pkg, &arg_source(&args), limit)
             }
         }
         "download" => {
@@ -322,6 +344,62 @@ fn do_info(pkg: &str, source: &str, version: &str) -> Result<Value, String> {
         return Err(format!("{pkg} が見つかりません"));
     }
     serde_json::to_value(items).map_err(|e| e.to_string())
+}
+
+fn do_versions(pkg: &str, source: &str, limit: usize) -> Result<Value, String> {
+    let sources: Vec<&str> = match source {
+        "fdroid" => vec!["fdroid"],
+        "izzy" => vec!["izzy"],
+        "aptoide" => vec!["aptoide"],
+        "all" => vec!["fdroid", "izzy", "aptoide"],
+        other => return Err(format!("未知の取得元: {other}")),
+    };
+    let mut rows: Vec<Value> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for s in sources {
+        match s {
+            "fdroid" | "izzy" => match crate::fdroid::lookup(s, pkg, false) {
+                Ok(Some(p)) => {
+                    for v in &p.versions {
+                        rows.push(json!({
+                            "source": s,
+                            "version_name": v.version_name,
+                            "version_code": v.version_code,
+                            "size": v.size,
+                            "added": crate::http::unix_ms_to_date(v.added_ms),
+                            "sha256": v.sha256,
+                        }));
+                    }
+                }
+                Ok(None) => errors.push(format!("{s}: {pkg} が索引にありません")),
+                Err(e) => errors.push(format!("{s}: {}", e.message())),
+            },
+            "aptoide" => match crate::aptoide::versions(pkg, limit.max(1) * 5) {
+                Ok(apps) => {
+                    for a in apps {
+                        rows.push(json!({
+                            "source": "aptoide",
+                            "version_name": a.version_name,
+                            "version_code": a.version_code,
+                            "size": a.size,
+                            "added": a.updated,
+                            "store": a.store,
+                            "md5": a.md5,
+                        }));
+                    }
+                }
+                Err(e) => errors.push(format!("aptoide: {}", e.message())),
+            },
+            _ => {}
+        }
+    }
+    if rows.is_empty() {
+        return Err(errors.join(" / "));
+    }
+    if limit > 0 && rows.len() > limit {
+        rows.truncate(limit);
+    }
+    Ok(json!(rows))
 }
 
 fn do_download(pkg: &str, source: &str, version: &str, out: &str, dry: bool) -> Result<Value, String> {
