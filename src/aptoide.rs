@@ -21,22 +21,6 @@ pub fn search(query: &str, limit: usize, exact: bool) -> Result<Vec<App>, FetchE
     Ok(out)
 }
 
-/// 複数ストア横断の検索。同じパッケージが複数ストアから出る。
-pub fn search_multi(query: &str, limit: usize) -> Result<Vec<App>, FetchError> {
-    let url = format!(
-        "{API}/listSearchApps/query={}/limit={}",
-        enc(query),
-        limit.clamp(1, 100)
-    );
-    let json = http::get_json(&url)?;
-    let list = json
-        .get("datalist")
-        .and_then(|d| d.get("list"))
-        .and_then(|l| l.as_array())
-        .ok_or_else(|| FetchError::Decode("datalist.list がありません".into()))?;
-    Ok(list.iter().map(app_from).collect())
-}
-
 /// パッケージの全ストア分を返す。`vercode` 指定で版を固定できる。
 pub fn app_info(package: &str, vercode: Option<i64>) -> Result<Vec<App>, FetchError> {
     let mut url = format!("{API}/app/get/package_name={}", enc(package));
@@ -179,6 +163,13 @@ fn app_from(v: &Value) -> App {
         signature: sig,
         permissions: perms,
         download_url: real_path.to_string(),
+        url: real_path.to_string(),
+        description: String::new(),
+        issue_tracker: String::new(),
+        web_site: String::new(),
+        categories: Vec::new(),
+        nativecode: Vec::new(),
+        last_updated_ms: 0,
     }
 }
 

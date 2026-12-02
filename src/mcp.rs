@@ -225,7 +225,7 @@ fn call_tool(req: &Value, id: Value) -> Value {
 }
 
 fn do_search(query: &str, source: &str, limit: usize) -> Result<Value, String> {
-    let mut all: Vec<crate::model::App> = Vec::new();
+    let mut all: Vec<serde_json::Value> = Vec::new();
     let sources: Vec<&str> = match source {
         "fdroid" => vec!["fdroid"],
         "izzy" => vec!["izzy"],
@@ -238,9 +238,31 @@ fn do_search(query: &str, source: &str, limit: usize) -> Result<Value, String> {
     for s in sources {
         let r = match s {
             "fdroid" | "izzy" => crate::fdroid::search(s, query, limit, false)
-                .map(|ps| ps.iter().filter_map(|p| p.to_app(None)).collect::<Vec<_>>())
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|e| {
+                            serde_json::json!({
+                                "source": s,
+                                "package": e.package,
+                                "name": e.name,
+                                "summary": e.summary,
+                                "version_name": e.version_name,
+                                "version_code": e.version_code,
+                                "size": e.size,
+                                "license": e.license,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
                 .map_err(|e| e.message()),
-            "aptoide" => crate::aptoide::search(query, limit, false).map_err(|e| e.message()),
+            "aptoide" => crate::aptoide::search(query, limit, false)
+                .map(|apps| {
+                    apps.iter()
+                        .map(|a| serde_json::to_value(a).unwrap_or(serde_json::Value::Null))
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|e| e.message()),
             _ => Ok(Vec::new()),
         };
         match r {

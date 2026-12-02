@@ -1,8 +1,11 @@
 use crate::http::{self, FetchError};
+use crate::light::{Entry, LightIndex};
 use crate::model::{App, Asset};
 use crate::state;
+use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::fs;
 
 pub struct Repo {
     pub name: &'static str,
@@ -66,9 +69,7 @@ pub struct Package {
 
 impl Package {
     pub fn latest(&self) -> Option<&Version> {
-        self.versions
-            .iter()
-            .max_by_key(|v| (v.version_code, v.added_ms))
+        self.versions.iter().max_by_key(|v| (v.version_code, v.added_ms))
     }
 
     pub fn version(&self, want: &str) -> Option<&Version> {
@@ -84,7 +85,7 @@ impl Package {
         self.versions.iter().find(|v| v.version_name == w)
     }
 
-    /// 指定版のアプリ表現。`want` が `latest` 以外で見つからないときは None。
+    /// 指定版のアプリ表現。`latest` 以外で見つからないときは None。
     pub fn to_app_for(&self, want: &str) -> Option<App> {
         let v = self.version(want)?;
         self.to_app(Some(v))
@@ -101,14 +102,14 @@ impl Package {
         Some(App {
             source: self.source.clone(),
             package: self.package.clone(),
-            name: loc(&self.name),
+            name: self.name.clone(),
             version_name: ver.version_name.clone(),
             version_code: ver.version_code,
             store: String::new(),
             size: ver.size,
             updated: http::unix_ms_to_date(ver.added_ms),
             developer: String::new(),
-            summary: loc(&self.summary),
+            summary: self.summary.clone(),
             license: self.license.clone(),
             source_code: self.source_code.clone(),
             icon: String::new(),
@@ -117,154 +118,111 @@ impl Package {
             signature: ver.signer.first().cloned().unwrap_or_default(),
             permissions: ver.permissions.clone(),
             download_url: String::new(),
+            url,
+            description: self.description.clone(),
+            issue_tracker: self.issue_tracker.clone(),
+            web_site: self.web_site.clone(),
+            categories: self.categories.clone(),
+            nativecode: ver.nativecode.clone(),
+            last_updated_ms: self.last_updated_ms,
         })
     }
 }
 
-fn loc(v: &str) -> String {
-    if let Some(rest) = v.strip_prefix('\u{1}') {
-        let (tag, text) = rest.split_once('\u{1}').unwrap_or(("", ""));
-        if tag == "en-US" || tag == "en" {
-            return text.to_string();
-        }
-        return text.to_string();
-    }
-    v.to_string()
+// ---- 索引の中間型（未知フィールドは serde が読み飛ばす） ----
+
+#[derive(Deserialize, Default)]
+struct RawIndex {
+    #[serde(default)]
+    packages: HashMap<String, RawPkg>,
 }
 
-/// 索引 JSON を取得し、パッケージ名 → Package の索引に展開する。
-///
-/// 索引はパッケージを全部持つため、検索はここから行う。
-pub fn load_index(source: &str, force: bool) -> Result<BTreeMap<String, Package>, FetchError> {
-    let repo = repo_for(source).ok_or_else(|| FetchError::Decode(format!("未知の取得元: {source}")))?;
-    let raw = state::cached_fetch(repo.index_url, repo.ttl, force, |u| {
-        http::get_bytes(u).map_err(|e| e.message())
-    })
-    .map_err(FetchError::Network)?;
-
-    let json: Value = serde_json::from_slice(&raw)
-        .map_err(|e| FetchError::Decode(format!("索引 JSON: {e}")))?;
-    let packages = json
-        .get("packages")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| FetchError::Decode("索引に packages がありません".into()))?;
-
-    let mut out = BTreeMap::new();
-    for (pkg, node) in packages {
-        let meta = node.get("metadata");
-        let versions = match node.get("versions").and_then(|v| v.as_object()) {
-            Some(v) => v,
-            None => continue,
-        };
-
-        let mut vs = Vec::new();
-        for (sha, v) in versions {
-            let file = match v.get("file") {
-                Some(f) => f,
-                None => continue,
-            };
-            let manifest = v.get("manifest");
-            let version_name = manifest
-                .and_then(|m| m.get("versionName"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            let version_code = manifest
-                .and_then(|m| m.get("versionCode"))
-                .and_then(|x| x.as_i64())
-                .unwrap_or(0);
-            let min_sdk = manifest
-                .and_then(|m| m.get("usesSdk"))
-                .and_then(|s| s.get("minSdkVersion"))
-                .and_then(|x| x.as_i64());
-            let target_sdk = manifest
-                .and_then(|m| m.get("usesSdk"))
-                .and_then(|s| s.get("targetSdkVersion"))
-                .and_then(|x| x.as_i64());
-            let nativecode = manifest
-                .and_then(|m| m.get("nativecode"))
-                .and_then(|x| x.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                .unwrap_or_default();
-            let permissions = manifest
-                .and_then(|m| m.get("usesPermission"))
-                .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|p| p.get("name").and_then(|n| n.as_str()).map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let signer = manifest
-                .and_then(|m| m.get("signer"))
-                .and_then(|s| s.get("sha256"))
-                .and_then(|x| x.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-                .unwrap_or_default();
-
-            vs.push(Version {
-                sha256: file
-                    .get("sha256")
-                    .and_then(|x| x.as_str())
-                    .map(String::from)
-                    .unwrap_or_else(|| sha.clone()),
-                file_name: file
-                    .get("name")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-                size: file.get("size").and_then(|x| x.as_u64()).unwrap_or(0),
-                version_name,
-                version_code,
-                added_ms: v.get("added").and_then(|x| x.as_i64()).unwrap_or(0),
-                min_sdk,
-                target_sdk,
-                nativecode,
-                permissions,
-                signer,
-            });
-        }
-        if vs.is_empty() {
-            continue;
-        }
-        vs.sort_by(|a, b| b.version_code.cmp(&a.version_code).then(b.added_ms.cmp(&a.added_ms)));
-
-        let m = |k: &str| {
-            meta.and_then(|mm| mm.get(k))
-                .map(flat_locale)
-                .unwrap_or_default()
-        };
-        let categories = meta
-            .and_then(|mm| mm.get("categories"))
-            .and_then(|x| x.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
-            .unwrap_or_default();
-
-        out.insert(
-            pkg.clone(),
-            Package {
-                source: source.to_string(),
-                package: pkg.clone(),
-                name: m("name"),
-                summary: m("summary"),
-                description: m("description"),
-                license: m("license"),
-                source_code: m("sourceCode"),
-                issue_tracker: m("issueTracker"),
-                web_site: m("webSite"),
-                categories,
-                last_updated_ms: meta
-                    .and_then(|mm| mm.get("lastUpdated"))
-                    .and_then(|x| x.as_i64())
-                    .unwrap_or(0),
-                versions: vs,
-            },
-        );
-    }
-    Ok(out)
+#[derive(Deserialize, Default)]
+struct RawPkg {
+    #[serde(default)]
+    metadata: Option<RawMeta>,
+    #[serde(default)]
+    versions: Option<HashMap<String, RawVer>>,
 }
 
-/// ロケール辞書から英語を優先して 1 つ取り、表示用に平坦化する。
+#[derive(Deserialize, Default)]
+struct RawMeta {
+    #[serde(default)]
+    name: Option<Value>,
+    #[serde(default)]
+    summary: Option<Value>,
+    #[serde(default)]
+    description: Option<Value>,
+    #[serde(default)]
+    license: Option<String>,
+    #[serde(default, rename = "sourceCode")]
+    source_code: Option<String>,
+    #[serde(default, rename = "issueTracker")]
+    issue_tracker: Option<String>,
+    #[serde(default, rename = "webSite")]
+    web_site: Option<String>,
+    #[serde(default)]
+    categories: Option<Vec<String>>,
+    #[serde(default, rename = "lastUpdated")]
+    last_updated: Option<i64>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawVer {
+    #[serde(default)]
+    added: Option<i64>,
+    #[serde(default)]
+    file: Option<RawFile>,
+    #[serde(default)]
+    manifest: Option<RawManifest>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawFile {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawManifest {
+    #[serde(default, rename = "versionName")]
+    version_name: Option<String>,
+    #[serde(default, rename = "versionCode")]
+    version_code: Option<i64>,
+    #[serde(default, rename = "usesSdk")]
+    uses_sdk: Option<RawSdk>,
+    #[serde(default)]
+    nativecode: Option<Vec<String>>,
+    #[serde(default, rename = "usesPermission")]
+    uses_permission: Option<Vec<RawPerm>>,
+    #[serde(default)]
+    signer: Option<RawSigner>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawSdk {
+    #[serde(default, rename = "minSdkVersion")]
+    min: Option<i64>,
+    #[serde(default, rename = "targetSdkVersion")]
+    target: Option<i64>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawPerm {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct RawSigner {
+    #[serde(default)]
+    sha256: Option<Vec<String>>,
+}
+
 fn flat_locale(v: &Value) -> String {
     if let Some(s) = v.as_str() {
         return s.to_string();
@@ -278,56 +236,173 @@ fn flat_locale(v: &Value) -> String {
             return s.to_string();
         }
     }
-    obj.values()
-        .find_map(|x| x.as_str())
-        .unwrap_or("")
-        .to_string()
+    obj.values().find_map(|x| x.as_str()).unwrap_or("").to_string()
 }
 
-/// 索引からパッケージを 1 件引く。見つからなければ None。
-pub fn lookup(source: &str, package: &str, force: bool) -> Result<Option<Package>, FetchError> {
-    let index = load_index(source, force)?;
-    Ok(index.get(package).cloned())
+fn opt_locale(v: &Option<Value>) -> String {
+    v.as_ref().map(flat_locale).unwrap_or_default()
 }
 
-/// 索引から名前・パッケージ名の部分一致で検索する。
-pub fn search(source: &str, query: &str, limit: usize, force: bool) -> Result<Vec<Package>, FetchError> {
-    let index = load_index(source, force)?;
-    let q = query.to_lowercase();
-    let mut hits: Vec<Package> = index
-        .values()
-        .filter(|p| {
-            p.package.to_lowercase().contains(&q)
-                || p.name.to_lowercase().contains(&q)
-                || p.summary.to_lowercase().contains(&q)
+/// 1 パッケージ分を軽量索引の行と完全な情報へ変換する。
+fn convert(raw: RawPkg, source: &str, pkg: &str) -> (Option<Entry>, Option<Package>) {
+    let versions = raw.versions.unwrap_or_default();
+    if versions.is_empty() {
+        return (None, None);
+    }
+    let mut vs: Vec<Version> = versions
+        .into_iter()
+        .map(|(sha, v)| {
+            let file = v.file.unwrap_or_default();
+            let m = v.manifest.unwrap_or_default();
+            let sdk = m.uses_sdk.unwrap_or_default();
+            Version {
+                sha256: file.sha256.unwrap_or(sha),
+                file_name: file.name.unwrap_or_default(),
+                size: file.size.unwrap_or(0),
+                version_name: m.version_name.unwrap_or_default(),
+                version_code: m.version_code.unwrap_or(0),
+                added_ms: v.added.unwrap_or(0),
+                min_sdk: sdk.min,
+                target_sdk: sdk.target,
+                nativecode: m.nativecode.unwrap_or_default(),
+                permissions: m
+                    .uses_permission
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|p| p.name)
+                    .collect(),
+                signer: m.signer.unwrap_or_default().sha256.unwrap_or_default(),
+            }
         })
-        .cloned()
         .collect();
-    hits.sort_by(|a, b| {
-        rank(a, &q)
-            .cmp(&rank(b, &q))
-            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    if limit > 0 && hits.len() > limit {
-        hits.truncate(limit);
-    }
-    Ok(hits)
+    vs.sort_by(|a, b| b.version_code.cmp(&a.version_code).then(b.added_ms.cmp(&a.added_ms)));
+    let latest = vs[0].clone();
+
+    let meta = raw.metadata.unwrap_or_default();
+    let name = opt_locale(&meta.name);
+    let summary = opt_locale(&meta.summary);
+    let entry = Entry {
+        source: source.to_string(),
+        package: pkg.to_string(),
+        name: name.clone(),
+        summary: summary.clone(),
+        version_name: latest.version_name.clone(),
+        version_code: latest.version_code,
+        size: latest.size,
+        updated_ms: meta.last_updated.unwrap_or(latest.added_ms),
+        license: meta.license.clone().unwrap_or_default(),
+        source_code: meta.source_code.clone().unwrap_or_default(),
+    };
+
+    let description = opt_locale(&meta.description);
+    let package = Package {
+        source: source.to_string(),
+        package: pkg.to_string(),
+        name,
+        summary,
+        description,
+        license: meta.license.unwrap_or_default(),
+        source_code: meta.source_code.unwrap_or_default(),
+        issue_tracker: meta.issue_tracker.unwrap_or_default(),
+        web_site: meta.web_site.unwrap_or_default(),
+        categories: meta.categories.unwrap_or_default(),
+        last_updated_ms: meta.last_updated.unwrap_or(0),
+        versions: vs,
+    };
+
+    (Some(entry), Some(package))
 }
 
-fn rank(p: &Package, q: &str) -> u8 {
-    let pkg = p.package.to_lowercase();
-    let name = p.name.to_lowercase();
-    if pkg == q || name == q {
-        0
-    } else if pkg.starts_with(q) || name.starts_with(q) {
-        1
-    } else if pkg.contains(q) {
-        2
-    } else if name.contains(q) {
-        3
-    } else {
-        4
+fn raw_index(source: &str, force: bool) -> Result<Vec<u8>, FetchError> {
+    let repo = repo_for(source).ok_or_else(|| FetchError::Decode(format!("未知の取得元: {source}")))?;
+    state::cached_fetch(repo.index_url, repo.ttl, force, |u| {
+        http::get_bytes(u).map_err(|e| e.message())
+    })
+    .map_err(FetchError::Network)
+}
+
+fn parse(raw: &[u8]) -> Result<RawIndex, FetchError> {
+    serde_json::from_slice(raw).map_err(|e| FetchError::Decode(format!("索引 JSON: {e}")))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 検索用の軽量索引。生の索引の指紋が変わったら作り直す。
+pub fn light_index(source: &str, force: bool) -> Result<LightIndex, FetchError> {
+    let repo = repo_for(source).ok_or_else(|| FetchError::Decode(format!("未知の取得元: {source}")))?;
+    let raw = raw_index(source, force)?;
+    let cache = state::cache_dir().join(format!("{}-light.json", repo.name));
+    let stamp = state::cache_dir().join(format!("{}-light.stamp", repo.name));
+    let sig = signature(&raw);
+
+    if !force {
+        if let (Ok(c), Ok(s)) = (fs::read_to_string(&cache), fs::read_to_string(&stamp)) {
+            if s.trim() == sig {
+                if let Ok(idx) = serde_json::from_str::<LightIndex>(&c) {
+                    return Ok(idx);
+                }
+            }
+        }
     }
+
+    let parsed = parse(&raw)?;
+    let mut entries = Vec::with_capacity(parsed.packages.len());
+    for (pkg, node) in parsed.packages {
+        if let (Some(e), _) = convert(node, source, &pkg) {
+            entries.push(e);
+        }
+    }
+    let idx = LightIndex {
+        source: source.to_string(),
+        fetched_ms: now_ms(),
+        entries,
+    };
+    if state::ensure_dir(&state::cache_dir()).is_ok() {
+        if let Ok(json) = serde_json::to_string(&idx) {
+            let tmp = cache.with_extension("tmp");
+            if fs::write(&tmp, json.as_bytes()).is_ok() {
+                let _ = fs::rename(&tmp, &cache);
+                let _ = fs::write(&stamp, &sig);
+            }
+        }
+    }
+    Ok(idx)
+}
+
+/// 生の索引バイト列の指紋。長さと先頭・末尾の和で足りる。
+fn signature(raw: &[u8]) -> String {
+    let head = raw.get(..16.min(raw.len())).unwrap_or(&[]);
+    let tail = raw.get(raw.len().saturating_sub(16)..).unwrap_or(&[]);
+    format!(
+        "{}-{}-{}",
+        raw.len(),
+        head.iter().map(|b| *b as u32).sum::<u32>(),
+        tail.iter().map(|b| *b as u32).sum::<u32>()
+    )
+}
+
+/// 索引からパッケージを 1 件引く。
+pub fn lookup(source: &str, package: &str, force: bool) -> Result<Option<Package>, FetchError> {
+    let raw = raw_index(source, force)?;
+    let parsed = parse(&raw)?;
+    for (pkg, node) in parsed.packages {
+        if pkg == package {
+            let (_, found) = convert(node, source, &pkg);
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
+/// 名前・パッケージ名・概要の部分一致で検索する。
+pub fn search(source: &str, query: &str, limit: usize, force: bool) -> Result<Vec<Entry>, FetchError> {
+    let idx = light_index(source, force)?;
+    Ok(idx.search(query, limit))
 }
 
 pub fn asset_for(pkg: &Package, v: &Version) -> Asset {
@@ -336,16 +411,9 @@ pub fn asset_for(pkg: &Package, v: &Version) -> Asset {
         _ => &FDROID,
     };
     let file_name = v.file_name.trim_start_matches('/').to_string();
-    let _ = &pkg.package;
     Asset {
         url: format!("{}/{}", base.base_url.trim_end_matches('/'), file_name),
-        file_name: crate::fsutil::safe_filename(
-            &file_name
-                .rsplit('/')
-                .next()
-                .unwrap_or(&file_name)
-                .to_string(),
-        ),
+        file_name: crate::fsutil::safe_filename(file_name.rsplit('/').next().unwrap_or(&file_name)),
         size: v.size,
         sha256: v.sha256.clone(),
         md5: String::new(),

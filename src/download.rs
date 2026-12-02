@@ -44,25 +44,17 @@ pub fn download(asset: &Asset, opt: &Options) -> Result<PathBuf, String> {
         .map_err(|e| format!("保存先 {} を作成できません: {e}", opt.out_dir.display()))?;
 
     let part = target.with_extension("part");
+    let url = asset.url.clone();
     let resp = http::agent()
-        .get(&asset.url)
+        .get(&url)
         .set("Accept", "application/vnd.android.package-archive,*/*")
         .call()
-        .map_err(|e| {
-            let f = match e {
-                ureq::Error::Status(code, _) if code == 403 || code == 429 => {
-                    http::FetchError::Refused(format!(
-                        "HTTP {code}: 取得元が送信を拒否しました。このホストへの追加送信は行いません"
-                    ))
-                }
-                other => match other {
-                    ureq::Error::Status(code, r) => {
-                        http::FetchError::Status(code, r.into_string().unwrap_or_default())
-                    }
-                    ureq::Error::Transport(t) => http::FetchError::Network(t.to_string()),
-                },
-            };
-            f.message()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) if code == 403 || code == 429 => format!(
+                "HTTP {code}: 取得元が送信を拒否しました。このホストへの追加送信は行いません"
+            ),
+            ureq::Error::Status(code, _) => format!("ダウンロード失敗 HTTP {code}: {url}"),
+            ureq::Error::Transport(t) => format!("ダウンロード接続失敗: {t}"),
         })?;
 
     let total = resp

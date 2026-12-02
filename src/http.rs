@@ -22,14 +22,6 @@ impl FetchError {
             FetchError::Decode(m) => format!("応答を解釈できません: {m}"),
         }
     }
-    pub fn exit_code(&self) -> i32 {
-        match self {
-            FetchError::Refused(_) => 3,
-            FetchError::Status(..) => 4,
-            FetchError::Network(_) => 5,
-            FetchError::Decode(_) => 6,
-        }
-    }
 }
 
 pub fn agent() -> ureq::Agent {

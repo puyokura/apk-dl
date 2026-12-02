@@ -35,29 +35,23 @@ pub struct App {
     /// 取得元が返した実体 URL。空なら取得時に組み立てる。
     #[serde(skip_serializing_if = "String::is_empty")]
     pub download_url: String,
+    /// 表示用の実体 URL。
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub issue_tracker: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub web_site: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nativecode: Vec<String>,
+    pub last_updated_ms: i64,
 }
 
 impl App {
-    pub fn digest(&self) -> Option<(&'static str, &str)> {
-        if !self.sha256.is_empty() {
-            Some(("sha256", &self.sha256))
-        } else if !self.md5.is_empty() {
-            Some(("md5", &self.md5))
-        } else {
-            None
-        }
-    }
-
-    pub fn label(&self) -> String {
-        let mut s = format!("{} {}", self.package, self.version_name);
-        if !self.version_code.to_string().is_empty() {
-            s.push_str(&format!(" ({})", self.version_code));
-        }
-        if !self.store.is_empty() {
-            s.push_str(&format!(" [{}]", self.store));
-        }
-        s
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
 mod aptoide;
 mod download;
 mod fdroid;
+mod light;
 mod fsutil;
 mod http;
 mod mcp;
@@ -201,7 +202,7 @@ fn cmd_search(o: &Opts) -> CliResult {
     for source in sources_of(&o.source)? {
         let r = match source {
             "fdroid" | "izzy" => fdroid::search(source, query, o.limit, o.force)
-                .map(|ps| ps.iter().filter_map(|p| p.to_app(None)).collect::<Vec<_>>())
+                .map(|entries| entries.iter().map(entry_to_app).collect::<Vec<_>>())
                 .map_err(|e| e.message()),
             "aptoide" => aptoide::search(query, o.limit, false).map_err(|e| e.message()),
             _ => Err(format!("未対応の取得元: {source}")),
@@ -461,6 +462,36 @@ fn cmd_doctor(o: &Opts) -> CliResult {
 //
 // 共通
 //
+
+fn entry_to_app(e: &light::Entry) -> App {
+    App {
+        source: e.source.clone(),
+        package: e.package.clone(),
+        name: e.name.clone(),
+        version_name: e.version_name.clone(),
+        version_code: e.version_code,
+        store: String::new(),
+        size: e.size,
+        updated: http::unix_ms_to_date(e.updated_ms),
+        developer: String::new(),
+        summary: e.summary.clone(),
+        license: e.license.clone(),
+        source_code: e.source_code.clone(),
+        icon: String::new(),
+        sha256: String::new(),
+        md5: String::new(),
+        signature: String::new(),
+        permissions: Vec::new(),
+        download_url: String::new(),
+        url: String::new(),
+        description: String::new(),
+        issue_tracker: String::new(),
+        web_site: String::new(),
+        categories: Vec::new(),
+        nativecode: Vec::new(),
+        last_updated_ms: e.updated_ms,
+    }
+}
 
 fn sources_of(source: &str) -> Result<Vec<&'static str>, (i32, String)> {
     Ok(match source {
