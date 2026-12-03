@@ -1,66 +1,70 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-/// 取得元をまたいだ共通のアプリ表現。
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize)]
 pub struct App {
-    pub source: String,
     pub package: String,
     pub name: String,
     pub version_name: String,
     pub version_code: i64,
-    /// 取得元が持つ配布ストア。F-Droid は空。
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub store: String,
     pub size: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub updated: String,
     #[serde(skip_serializing_if = "String::is_empty")]
-    pub developer: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub summary: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub license: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_code: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub icon: String,
-    /// 照合用のダイジェスト。`sha256` か `md5` のどちらかが入る。
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub sha256: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub md5: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub signature: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub permissions: Vec<String>,
-    /// 取得元が返した実体 URL。空なら取得時に組み立てる。
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub download_url: String,
-    /// 表示用の実体 URL。
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub issue_tracker: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub web_site: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub categories: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub nativecode: Vec<String>,
-    pub last_updated_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub signature: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_sdk: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_sdk: Option<i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_updated: String,
 }
 
 impl App {
+    /// 検索結果の軽量な行から作る。詳細は info で取る。
+    pub fn from_meta(meta: &crate::fdroid::Meta) -> Self {
+        App {
+            package: meta.package.clone(),
+            name: meta.name.clone(),
+            version_name: meta.version_name.clone(),
+            version_code: meta.version_code,
+            size: meta.size,
+            updated: crate::http::unix_ms_to_date(meta.updated_ms),
+            summary: meta.summary.clone(),
+            description: String::new(),
+            license: meta.license.clone(),
+            source_code: meta.source_code.clone(),
+            issue_tracker: String::new(),
+            web_site: String::new(),
+            categories: Vec::new(),
+            sha256: String::new(),
+            signature: String::new(),
+            min_sdk: None,
+            target_sdk: None,
+            last_updated: String::new(),
+        }
+    }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Asset {
     pub url: String,
     pub file_name: String,
     pub size: u64,
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub sha256: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub md5: String,
 }

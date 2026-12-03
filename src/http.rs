@@ -1,25 +1,26 @@
-use sha2::{Digest, Sha256};
 use std::time::Duration;
 
-pub const UA: &str = "apk-dl/0.1 (+https://f-droid.org)";
-pub const TIMEOUT_SECS: u64 = 30;
+pub const USER_AGENT: &str = concat!("apk-dl/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
-pub enum FetchError {
-    /// 403 / 429。当該ホストへの送信は止める。
-    Refused(String),
-    Status(u16, String),
-    Network(String),
-    Decode(String),
+pub enum HttpError {
+    /// 403・429。当該ホストへの追加送信は行わない。
+    Refused(u16, String),
+    Status(u16, String, String),
+    Transport(String),
 }
 
-impl FetchError {
+impl HttpError {
     pub fn message(&self) -> String {
         match self {
-            FetchError::Refused(m) => m.clone(),
-            FetchError::Status(c, m) => format!("HTTP {c}: {m}"),
-            FetchError::Network(m) => format!("接続失敗: {m}"),
-            FetchError::Decode(m) => format!("応答を解釈できません: {m}"),
+            HttpError::Refused(code, url) => {
+                format!("HTTP {code}: 送信を拒否されました。以後このホストへ送信しません ({url})")
+            }
+            HttpError::Status(code, url, body) => {
+                let brief: String = body.chars().take(120).collect();
+                format!("HTTP {code}: {url} {brief}")
+            }
+            HttpError::Transport(m) => format!("接続に失敗しました: {m}"),
         }
     }
 }
@@ -27,87 +28,70 @@ impl FetchError {
 pub fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(TIMEOUT_SECS))
-        .user_agent(UA)
+        .timeout(Duration::from_secs(60))
+        .user_agent(USER_AGENT)
         .build()
 }
 
-pub fn get_bytes(url: &str) -> Result<Vec<u8>, FetchError> {
-    let resp = agent()
-        .get(url)
-        .set("Accept", "application/json,*/*")
-        .call()
-        .map_err(classify)?;
-    let mut buf = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut buf)
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    Ok(buf)
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
 }
 
-pub fn get_with(url: &str, headers: &[(&str, &str)]) -> Result<(u16, Vec<u8>), FetchError> {
-    let mut req = agent().get(url);
-    for (k, v) in headers {
-        req = req.set(k, v);
+impl Request {
+    pub fn get(url: impl Into<String>) -> Self {
+        Request {
+            url: url.into(),
+            headers: Vec::new(),
+        }
     }
-    let resp = req.call().map_err(classify)?;
-    let status = resp.status();
-    let mut buf = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut buf)
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    Ok((status, buf))
+
+    pub fn send(&self) -> Result<Response, HttpError> {
+        let agent = agent();
+        let mut req = agent.get(&self.url);
+        for (key, value) in &self.headers {
+            req = req.set(key, value);
+        }
+        let resp = req.call().map_err(|e| classify(e, &self.url))?;
+        let status = resp.status();
+        let content_type = resp.header("Content-Type").unwrap_or_default().to_string();
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .read_to_end(&mut buf)
+            .map_err(|e| HttpError::Transport(e.to_string()))?;
+        Ok(Response {
+            status,
+            content_type,
+            body: buf,
+        })
+    }
 }
 
-pub fn get_json(url: &str) -> Result<serde_json::Value, FetchError> {
-    let raw = get_bytes(url)?;
-    serde_json::from_slice(&raw).map_err(|e| FetchError::Decode(e.to_string()))
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: u16,
+    pub content_type: String,
+    pub body: Vec<u8>,
 }
 
-fn classify(e: ureq::Error) -> FetchError {
+impl Response {}
+
+fn classify(e: ureq::Error, url: &str) -> HttpError {
     match e {
         ureq::Error::Status(code, resp) => {
-            let body = resp.into_string().unwrap_or_default();
             if code == 403 || code == 429 {
-                FetchError::Refused(format!(
-                    "HTTP {code}: 取得元が送信を拒否しました。このホストへの追加送信は行いません"
-                ))
-            } else {
-                FetchError::Status(code, truncate(&body, 200))
+                return HttpError::Refused(code, url.to_string());
             }
+            let body = resp.into_string().unwrap_or_default();
+            HttpError::Status(code, url.to_string(), body)
         }
-        ureq::Error::Transport(t) => FetchError::Network(t.to_string()),
+        ureq::Error::Transport(t) => HttpError::Transport(t.to_string()),
     }
 }
 
-fn truncate(s: &str, n: usize) -> String {
-    let t: String = s.chars().take(n).collect();
-    if s.chars().count() > n {
-        format!("{t}…")
-    } else {
-        t
-    }
-}
-
-/// バイト列の SHA-256。索引の同一性判定に使う。
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    h.update(bytes);
-    let d = h.finalize();
-    let mut s = String::with_capacity(64);
-    for b in d.iter() {
-        s.push_str(&format!("{b:02x}"));
-    }
-    s
-}
-
-pub fn url_key(url: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(url.as_bytes());
-    let d = h.finalize();
-    let hex: String = d.iter().map(|b| format!("{b:02x}")).collect();
-    hex[..24].to_string()
+pub fn get(url: &str) -> Result<Response, HttpError> {
+    Request::get(url).send()
 }
 
 pub fn human_size(bytes: u64) -> String {
@@ -117,21 +101,20 @@ pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 * 1024 {
         return format!("{:.1} KB", bytes as f64 / 1024.0);
     }
-    let mut v = bytes as f64 / (1024.0 * 1024.0);
+    let mut value = bytes as f64 / (1024.0 * 1024.0);
     let mut unit = "MB";
     for next in ["GB", "TB"] {
-        if v < 1024.0 {
+        if value < 1024.0 {
             break;
         }
-        v /= 1024.0;
+        value /= 1024.0;
         unit = next;
     }
-    format!("{v:.2} {unit}")
+    format!("{value:.2} {unit}")
 }
 
 pub fn unix_ms_to_date(ms: i64) -> String {
-    let secs = ms / 1000;
-    let days = secs / 86400;
+    let days = ms / 1000 / 86400;
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
 }
@@ -148,3 +131,5 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
+
+use std::io::Read;

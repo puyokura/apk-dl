@@ -1,136 +1,88 @@
-use crate::fsutil::{self, Verify};
+use crate::fsutil::{self, VerifyError};
 use crate::http;
 use crate::model::Asset;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::PathBuf;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Progress {
-    Off,
-    On,
-}
 
 pub struct Options {
     pub out_dir: PathBuf,
     pub dry_run: bool,
-    pub progress: Progress,
-    pub no_verify: bool,
+    pub verify: bool,
 }
 
-pub fn download(asset: &Asset, opt: &Options) -> Result<PathBuf, String> {
+pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
     if asset.url.is_empty() {
-        return Err("ダウンロード URL がありません".into());
+        return Err("ダウンロード URL を特定できません".to_string());
     }
-    let name = if asset.file_name.is_empty() {
-        fsutil::safe_filename(asset.url.rsplit('/').next().unwrap_or("download.apk"))
-    } else {
-        asset.file_name.clone()
-    };
-    let target = opt.out_dir.join(&name);
-    if opt.dry_run {
+    let target = options.out_dir.join(&asset.file_name);
+    if options.dry_run {
         return Ok(target);
     }
 
-    if let Ok(st) = fs::metadata(&opt.out_dir) {
-        if !st.is_dir() {
+    if let Ok(meta) = fs::metadata(&options.out_dir) {
+        if !meta.is_dir() {
             return Err(format!(
-                "保存先 {} はファイルです。ディレクトリを指定してください",
-                opt.out_dir.display()
+                "保存先 {} はディレクトリではありません",
+                options.out_dir.display()
             ));
         }
     }
-    fs::create_dir_all(&opt.out_dir)
-        .map_err(|e| format!("保存先 {} を作成できません: {e}", opt.out_dir.display()))?;
+    fs::create_dir_all(&options.out_dir).map_err(|e| format!("保存先を作成できません: {e}"))?;
 
     let part = target.with_extension("part");
-    let url = asset.url.clone();
-    let resp = http::agent()
-        .get(&url)
-        .set("Accept", "application/vnd.android.package-archive,*/*")
-        .call()
-        .map_err(|e| match e {
-            ureq::Error::Status(code, _) if code == 403 || code == 429 => format!(
-                "HTTP {code}: 取得元が送信を拒否しました。このホストへの追加送信は行いません"
-            ),
-            ureq::Error::Status(code, _) => format!("ダウンロード失敗 HTTP {code}: {url}"),
-            ureq::Error::Transport(t) => format!("ダウンロード接続失敗: {t}"),
-        })?;
-
-    let total = resp
-        .header("Content-Length")
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(asset.size);
-    let mut f = fs::File::create(&part)
-        .map_err(|e| format!("保存先 {} を作成できません: {e}", part.display()))?;
-    let mut reader = resp.into_reader();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut written: u64 = 0;
-    let mut last_report = std::time::Instant::now();
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("ダウンロード接続失敗: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        f.write_all(&buf[..n])
-            .map_err(|e| format!("保存先 {} に書けません: {e}", part.display()))?;
-        written += n as u64;
-        if opt.progress == Progress::On && last_report.elapsed().as_millis() >= 200 {
-            report(written, total);
-            last_report = std::time::Instant::now();
-        }
-    }
-    f.flush().ok();
-    drop(f);
-    if opt.progress == Progress::On {
-        report(written, total);
-        eprintln!();
+    let response = http::get(&asset.url).map_err(|e| e.message())?;
+    if response.status != 200 {
+        return Err(format!(
+            "ダウンロードに失敗しました: HTTP {}",
+            response.status
+        ));
     }
 
-    if !opt.no_verify {
-        let algo = asset
-            .digest_pair()
-            .or_else(|| if asset.md5.is_empty() { None } else { Some(("md5", asset.md5.as_str())) });
-        match fsutil::verify(&part, asset.size, algo) {
-            Ok(Verify::Ok) => {}
-            Ok(Verify::SizeMismatch { got, want }) => {
+    let mut file = fs::File::create(&part).map_err(|e| format!("保存先を作成できません: {e}"))?;
+    file.write_all(&response.body)
+        .map_err(|e| format!("保存先に書き込めません: {e}"))?;
+    file.flush().ok();
+    drop(file);
+
+    if options.verify {
+        match fsutil::verify(&part, asset.size, &asset.sha256) {
+            Ok(()) => {}
+            Err(VerifyError::Size { got, want }) => {
                 let _ = fs::remove_file(&part);
-                return Err(format!("サイズ不一致のため破棄しました: 取得 {got} / 期待 {want}"));
+                return Err(format!(
+                    "サイズが一致しないため破棄しました: 取得 {got} / 期待 {want}"
+                ));
             }
-            Ok(Verify::DigestMismatch { algo, got, want }) => {
+            Err(VerifyError::Digest { got, want }) => {
                 let _ = fs::remove_file(&part);
-                return Err(format!("{algo} 不一致のため破棄しました: 取得 {got} / 期待 {want}"));
+                return Err(format!(
+                    "SHA-256 が一致しないため破棄しました: 取得 {got} / 期待 {want}"
+                ));
             }
-            Err(e) => return Err(format!("検証できません: {e}")),
+            Err(VerifyError::Io(e)) => {
+                let _ = fs::remove_file(&part);
+                return Err(format!("検証できません: {e}"));
+            }
         }
     }
 
-    fs::rename(&part, &target)
-        .map_err(|e| format!("保存先 {} を確定できません: {e}", target.display()))?;
-    Ok(fsutil::abs_path(&target))
+    fs::rename(&part, &target).map_err(|e| format!("保存先を確定できません: {e}"))?;
+    Ok(fsutil::absolute(&target))
 }
 
-fn report(written: u64, total: u64) {
-    if total > 0 {
-        eprint!(
-            "\r  {:5.1}%  {}/{}",
-            100.0 * written as f64 / total as f64,
-            http::human_size(written),
-            http::human_size(total)
-        );
-    } else {
-        eprint!("\r  {}", http::human_size(written));
-    }
-}
-
-impl Asset {
-    fn digest_pair(&self) -> Option<(&'static str, &str)> {
-        if !self.sha256.is_empty() {
-            Some(("sha256", self.sha256.as_str()))
-        } else {
-            None
-        }
+pub fn url_asset(url: &str) -> Asset {
+    let name = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .rsplit('/')
+        .next()
+        .unwrap_or("download.apk");
+    Asset {
+        url: url.to_string(),
+        file_name: fsutil::safe_filename(name),
+        size: 0,
+        sha256: String::new(),
     }
 }

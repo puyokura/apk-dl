@@ -2,7 +2,6 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-/// 保存名に使えない文字を `_` に置換する。`/` を含む名前が実在したため必須。
 pub fn safe_filename(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
@@ -12,90 +11,66 @@ pub fn safe_filename(name: &str) -> String {
         );
         out.push(if bad { '_' } else { c });
     }
-    let trimmed = out.trim().trim_start_matches('.').to_string();
-    if trimmed.is_empty() {
+    let cleaned = out.trim().trim_start_matches('.').to_string();
+    if cleaned.is_empty() {
         "download.apk".to_string()
     } else {
-        trimmed
+        cleaned
     }
 }
 
 #[derive(Debug)]
-pub enum Verify {
-    Ok,
-    SizeMismatch { got: u64, want: u64 },
-    DigestMismatch { algo: &'static str, got: String, want: String },
+pub enum VerifyError {
+    Size { got: u64, want: u64 },
+    Digest { got: String, want: String },
+    Io(String),
 }
 
-pub fn digest_file(path: &Path, algo: &str) -> io::Result<String> {
-    let mut f = fs::File::open(path)?;
+pub fn sha256_file(path: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
-    match algo {
-        "sha256" => {
-            use sha2::{Digest, Sha256};
-            let mut h = Sha256::new();
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                h.update(&buf[..n]);
-            }
-            Ok(hex(&h.finalize()))
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
         }
-        _ => {
-            use md5::{Digest, Md5};
-            let mut h = Md5::new();
-            loop {
-                let n = f.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                h.update(&buf[..n]);
-            }
-            Ok(hex(&h.finalize()))
-        }
+        hasher.update(&buf[..n]);
     }
+    Ok(hex(&hasher.finalize()))
 }
 
 fn hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
-        s.push_str(&format!("{b:02x}"));
+        out.push_str(&format!("{b:02x}"));
     }
-    s
+    out
 }
 
-/// 取得したファイルを検証する。
-pub fn verify(path: &Path, want_size: u64, algo: Option<(&str, &str)>) -> io::Result<Verify> {
-    let got = fs::metadata(path)?.len();
-    if want_size > 0 && got != want_size {
-        return Ok(Verify::SizeMismatch { got, want: want_size });
+pub fn verify(path: &Path, want_size: u64, want_sha256: &str) -> Result<(), VerifyError> {
+    let got_size = fs::metadata(path)
+        .map_err(|e| VerifyError::Io(e.to_string()))?
+        .len();
+    if want_size > 0 && got_size != want_size {
+        return Err(VerifyError::Size {
+            got: got_size,
+            want: want_size,
+        });
     }
-    if let Some((name, want)) = algo {
-        if !want.is_empty() {
-            let got = digest_file(path, name)?;
-            let normalized = normalize_digest(want);
-            if !got.eq_ignore_ascii_case(&normalized) {
-                return Ok(Verify::DigestMismatch {
-                    algo: if name == "md5" { "md5" } else { "sha256" },
-                    got,
-                    want: want.to_string(),
-                });
-            }
+    if !want_sha256.is_empty() {
+        let got = sha256_file(path).map_err(|e| VerifyError::Io(e.to_string()))?;
+        if !got.eq_ignore_ascii_case(want_sha256) {
+            return Err(VerifyError::Digest {
+                got,
+                want: want_sha256.to_string(),
+            });
         }
     }
-    Ok(Verify::Ok)
+    Ok(())
 }
 
-fn normalize_digest(s: &str) -> String {
-    s.chars()
-        .filter(|c| c.is_ascii_hexdigit())
-        .collect::<String>()
-        .to_ascii_lowercase()
+pub fn absolute(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
-
-pub fn abs_path(p: &Path) -> PathBuf {
-    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
-}
-
