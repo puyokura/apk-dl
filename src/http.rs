@@ -6,7 +6,7 @@ pub const USER_AGENT: &str = concat!("apk-dl/", env!("CARGO_PKG_VERSION"));
 pub enum HttpError {
     /// 403・429。当該ホストへの追加送信は行わない。
     Refused(u16, String),
-    Status(u16, String, String),
+    Status(u16, String),
     Transport(String),
 }
 
@@ -16,10 +16,7 @@ impl HttpError {
             HttpError::Refused(code, url) => {
                 format!("HTTP {code}: 送信を拒否されました。以後このホストへ送信しません ({url})")
             }
-            HttpError::Status(code, url, body) => {
-                let brief: String = body.chars().take(120).collect();
-                format!("HTTP {code}: {url} {brief}")
-            }
+            HttpError::Status(code, url) => format!("HTTP {code}: {url}"),
             HttpError::Transport(m) => format!("接続に失敗しました: {m}"),
         }
     }
@@ -79,12 +76,11 @@ impl Response {}
 
 fn classify(e: ureq::Error, url: &str) -> HttpError {
     match e {
-        ureq::Error::Status(code, resp) => {
+        ureq::Error::Status(code, _) => {
             if code == 403 || code == 429 {
                 return HttpError::Refused(code, url.to_string());
             }
-            let body = resp.into_string().unwrap_or_default();
-            HttpError::Status(code, url.to_string(), body)
+            HttpError::Status(code, url.to_string())
         }
         ureq::Error::Transport(t) => HttpError::Transport(t.to_string()),
     }
