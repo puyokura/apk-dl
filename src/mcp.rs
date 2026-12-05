@@ -291,7 +291,11 @@ fn run_info(args: &Value) -> Result<Value, String> {
         return Err(format!("{source} の詳細取得は CLI を使ってください"));
     }
     let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| format!("{package} が見つかりません"))?;
+    let found = found.ok_or_else(|| {
+        format!(
+            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+        )
+    })?;
     let selected = found
         .version(&version)
         .ok_or_else(|| format!("{package} に版 {version} はありません"))?;
@@ -317,7 +321,11 @@ fn run_versions(args: &Value) -> Result<Value, String> {
         return Err(format!("{source} の版一覧は CLI を使ってください"));
     }
     let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| format!("{package} が見つかりません"))?;
+    let found = found.ok_or_else(|| {
+        format!(
+            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+        )
+    })?;
     let mut rows: Vec<Value> = Vec::new();
     for version in &found.versions {
         rows.push(json!({
@@ -356,7 +364,11 @@ fn run_download(args: &Value) -> Result<Value, String> {
         }
     };
     let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| format!("{package} が見つかりません"))?;
+    let found = found.ok_or_else(|| {
+        format!(
+            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+        )
+    })?;
     let selected = found
         .version(&version)
         .ok_or_else(|| format!("{package} に版 {version} はありません"))?;

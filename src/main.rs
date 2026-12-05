@@ -29,6 +29,9 @@ apk-dl - APK の CLI/MCP クライアント
   version                バージョンを表示する
   help                   このヘルプ
 
+取得元は F-Droid 公式リポジトリのみです。
+F-Droid に登録の無いパッケージは取得できません。
+
 共通オプション:
   --json            結果を JSON で表示する
   --limit <n>       検索の上限。既定 20
@@ -37,6 +40,8 @@ apk-dl - APK の CLI/MCP クライアント
   -f, --force       キャッシュを無視する
   --no-verify       取得後の照合を行わない
   --dry-run         取得せず保存先だけ表示する
+
+各コマンドのヘルプは `apk-dl help <command>` で表示します。
 ";
 
 fn main() -> ExitCode {
@@ -52,6 +57,71 @@ fn main() -> ExitCode {
 
 type CliResult = Result<i32, (i32, String)>;
 
+const COMMAND_HELP: &[(&str, &str)] = &[
+    (
+        "search",
+        "使い方: apk-dl search <query> [--json] [--limit <n>] [--force]\n\
+         \n\
+         F-Droid の索引から名前・パッケージ名・概要を部分一致で検索します。\n",
+    ),
+    (
+        "info",
+        "使い方: apk-dl info <package> [--json] [--version <v>] [--force]\n\
+         \n\
+         パッケージの詳細を表示します。--version は versionCode か versionName です。\n",
+    ),
+    (
+        "versions",
+        "使い方: apk-dl versions <package> [--json] [--limit <n>] [--force]\n\
+         \n\
+         版の一覧を表示します。既定は versionCode の降順です。\n",
+    ),
+    (
+        "get",
+        "使い方: apk-dl get <package> [--out <dir>] [--version <v>] [--dry-run]\n\
+         \n\
+         APK を取得して保存します。サイズと SHA-256 を照合し、\n\
+         一致しないファイルは破棄します。\n",
+    ),
+    (
+        "download",
+        "使い方: apk-dl download <url> [--out <dir>] [--dry-run]\n\
+         \n\
+         URL をそのまま取得します。照合は行いません。\n",
+    ),
+    (
+        "sources",
+        "使い方: apk-dl sources [--json]\n\n利用できる取得元を表示します。\n",
+    ),
+    (
+        "cache",
+        "使い方: apk-dl cache [--clear] [--json]\n\nキャッシュの場所を表示します。--clear で削除します。\n",
+    ),
+    (
+        "doctor",
+        "使い方: apk-dl doctor [--json]\n\n保存先と取得元への疎通を確認します。\n",
+    ),
+    (
+        "mcp",
+        "使い方: apk-dl mcp\n\nstdio で MCP サーバーを起動します。\n",
+    ),
+    (
+        "version",
+        "使い方: apk-dl version\n\nバージョンを表示します。\n",
+    ),
+    (
+        "help",
+        "使い方: apk-dl help [command]\n\nコマンドの一覧か、指定したコマンドのヘルプを表示します。\n",
+    ),
+];
+
+fn command_help(command: &str) -> Option<&'static str> {
+    COMMAND_HELP
+        .iter()
+        .find(|(name, _)| *name == command)
+        .map(|(_, text)| *text)
+}
+
 fn run(args: &[String]) -> CliResult {
     let command = match args.first() {
         Some(value) => value.as_str(),
@@ -60,12 +130,29 @@ fn run(args: &[String]) -> CliResult {
             return Ok(0);
         }
     };
-    let opts = Opts::parse(&args[1..])?;
-    match command {
-        "help" | "-h" | "--help" => {
-            println!("{USAGE}");
-            Ok(0)
+
+    // `apk-dl <command> --help` と `apk-dl help <command>` を、
+    // オプション解析より先に処理する。
+    let rest = &args[1..];
+    if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        let text = command_help(command).map_or(USAGE, |help| help);
+        print!("{text}");
+        return Ok(0);
+    }
+    if command == "help" {
+        match rest.first().map(|value| value.as_str()) {
+            Some(target) => {
+                let text = command_help(target)
+                    .ok_or_else(|| (2, format!("不明なコマンドです: {target}")))?;
+                print!("{text}");
+            }
+            None => println!("{USAGE}"),
         }
+        return Ok(0);
+    }
+
+    let opts = Opts::parse(rest)?;
+    match command {
         "version" | "-V" | "--version" => {
             println!("apk-dl {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
@@ -182,7 +269,7 @@ fn cmd_search(opts: &Opts) -> CliResult {
 fn cmd_info(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} が見つかりません")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let selected = found
         .version(&opts.version)
         .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
@@ -193,7 +280,7 @@ fn cmd_info(opts: &Opts) -> CliResult {
 fn cmd_versions(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} が見つかりません")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let mut rows = Vec::new();
     for version in &found.versions {
         rows.push((
@@ -239,7 +326,7 @@ fn cmd_versions(opts: &Opts) -> CliResult {
 fn cmd_get(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} が見つかりません")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let selected = found
         .version(&opts.version)
         .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;

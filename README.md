@@ -2,6 +2,8 @@
 
 APK 配布元の CLI/MCP クライアント。
 
+取得元は F-Droid 公式リポジトリのみです。F-Droid に登録の無いパッケージは取得できません。`search` が空を返す場合、そのパッケージは索引にありません。
+
 ## インストール
 
 ```sh
@@ -36,6 +38,8 @@ apk-dl get org.connectbot --out ./downloads
 `get` は取得元から配布物を解決して保存します。`download` は URL をそのまま取得します。
 
 `get` と `info` は `--version` で版を指定できます。値は versionCode か versionName です。省略すると最新版を使います。
+
+各コマンドのヘルプは `apk-dl help <command>` か `apk-dl <command> --help` で表示します。
 
 | オプション | 説明 |
 |---|---|
