@@ -293,7 +293,7 @@ fn run_info(args: &Value) -> Result<Value, String> {
     let found = crate::fdroid::lookup(&package, false)?;
     let found = found.ok_or_else(|| {
         format!(
-            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
         )
     })?;
     let selected = found
@@ -323,7 +323,7 @@ fn run_versions(args: &Value) -> Result<Value, String> {
     let found = crate::fdroid::lookup(&package, false)?;
     let found = found.ok_or_else(|| {
         format!(
-            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
         )
     })?;
     let mut rows: Vec<Value> = Vec::new();
@@ -366,7 +366,7 @@ fn run_download(args: &Value) -> Result<Value, String> {
     let found = crate::fdroid::lookup(&package, false)?;
     let found = found.ok_or_else(|| {
         format!(
-            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
+            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
         )
     })?;
     let selected = found
