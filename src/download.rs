@@ -70,19 +70,3 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
     fs::rename(&part, &target).map_err(|e| format!("保存先を確定できません: {e}"))?;
     Ok(fsutil::absolute(&target))
 }
-
-pub fn url_asset(url: &str) -> Asset {
-    let name = url
-        .split('?')
-        .next()
-        .unwrap_or(url)
-        .rsplit('/')
-        .next()
-        .unwrap_or("download.apk");
-    Asset {
-        url: url.to_string(),
-        file_name: fsutil::safe_filename(name),
-        size: 0,
-        sha256: String::new(),
-    }
-}

@@ -21,7 +21,6 @@ apk-dl - APK の CLI/MCP クライアント
   info      <package>    アプリの詳細を表示する
   versions  <package>    版の一覧を表示する
   get       <package>    APK を保存する
-  download  <url>        URL から保存する
   sources                取得元を一覧する
   cache                  キャッシュを表示・削除する
   doctor                 疎通と保存先を確認する
@@ -31,7 +30,6 @@ apk-dl - APK の CLI/MCP クライアント
 
 取得元は F-Droid 公式リポジトリのみです。
 F-Droid に登録の無いパッケージは取得できません。
-APK の URL を別途入手した場合は `apk-dl download <url>` で保存できます。
 
 共通オプション:
   --json            結果を JSON で表示する
@@ -83,12 +81,6 @@ const COMMAND_HELP: &[(&str, &str)] = &[
          \n\
          APK を取得して保存します。サイズと SHA-256 を照合し、\n\
          一致しないファイルは破棄します。\n",
-    ),
-    (
-        "download",
-        "使い方: apk-dl download <url> [--out <dir>] [--dry-run]\n\
-         \n\
-         URL をそのまま取得します。照合は行いません。\n",
     ),
     (
         "sources",
@@ -163,7 +155,6 @@ fn run(args: &[String]) -> CliResult {
         "info" => cmd_info(&opts),
         "versions" => cmd_versions(&opts),
         "get" => cmd_get(&opts),
-        "download" => cmd_download(&opts),
         "cache" => cmd_cache(&opts),
         "doctor" => cmd_doctor(&opts),
         "mcp" => mcp::serve(),
@@ -270,7 +261,7 @@ fn cmd_search(opts: &Opts) -> CliResult {
 fn cmd_info(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let selected = found
         .version(&opts.version)
         .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
@@ -281,7 +272,7 @@ fn cmd_info(opts: &Opts) -> CliResult {
 fn cmd_versions(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let mut rows = Vec::new();
     for version in &found.versions {
         rows.push((
@@ -327,7 +318,7 @@ fn cmd_versions(opts: &Opts) -> CliResult {
 fn cmd_get(opts: &Opts) -> CliResult {
     let package = opts.first()?;
     let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます")))?;
+    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
     let selected = found
         .version(&opts.version)
         .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
@@ -356,19 +347,6 @@ fn cmd_get(opts: &Opts) -> CliResult {
     } else {
         println!("{}", path.display());
     }
-    Ok(0)
-}
-
-fn cmd_download(opts: &Opts) -> CliResult {
-    let url = opts.first()?;
-    let asset = download::url_asset(url);
-    let options = download::Options {
-        out_dir: opts.out.clone(),
-        dry_run: opts.dry_run,
-        verify: false,
-    };
-    let path = download::download(&asset, &options).map_err(|e| (3, e))?;
-    println!("{}", path.display());
     Ok(0)
 }
 

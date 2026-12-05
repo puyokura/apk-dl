@@ -4,8 +4,6 @@ APK 配布元の CLI/MCP クライアント。
 
 取得元は F-Droid 公式リポジトリのみです。F-Droid に登録の無いパッケージは取得できません。`search` が空を返す場合、そのパッケージは索引にありません。
 
-APK の URL を別途入手した場合は `apk-dl download <url>` で保存できます。`download` は取得元の索引を使わず、渡された URL をそのまま取得します。照合に使うハッシュが無いため、検証は行いません。
-
 ## インストール
 
 ```sh
@@ -29,15 +27,12 @@ apk-dl get org.connectbot --out ./downloads
 | `info <package>` | 詳細を表示する |
 | `versions <package>` | 版の一覧を表示する |
 | `get <package>` | APK を保存する |
-| `download <url>` | URL から保存する |
 | `sources` | 取得元を一覧する |
 | `cache` | キャッシュを表示する。`--clear` で削除する |
 | `doctor` | 疎通と保存先を確認する |
 | `mcp` | MCP サーバーを起動する |
 | `version` | バージョンを表示する |
 | `help` | ヘルプを表示する |
-
-`get` は取得元から配布物を解決して保存します。`download` は URL をそのまま取得します。
 
 `get` と `info` は `--version` で版を指定できます。値は versionCode か versionName です。省略すると最新版を使います。
 
@@ -85,7 +80,7 @@ apk-dl get org.connectbot --out ./downloads
 
 `apk-dl mcp` は stdio で JSON-RPC を話します。実装しているメソッドは `initialize`、`tools/list`、`tools/call`、`ping` です。
 
-ツールは `search`、`info`、`versions`、`download`、`sources`、`doctor` の 6 つです。`download` は `package` を受け取り、`out` と `dry_run` を任意で取ります。
+ツールは `search`、`info`、`versions`、`sources`、`doctor` の 5 つです。
 
 ```json
 {

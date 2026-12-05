@@ -158,21 +158,6 @@ fn tools() -> Value {
             }
         },
         {
-            "name": "download",
-            "description": "APK を取得して保存先を返す。",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "package": {"type": "string"},
-                    "version": {"type": "string"},
-                    "source": {"type": "string"},
-                    "out": {"type": "string"},
-                    "dry_run": {"type": "boolean"}
-                },
-                "required": ["package"]
-            }
-        },
-        {
             "name": "sources",
             "description": "取得元の一覧を返す。",
             "inputSchema": {"type": "object", "properties": {}}
@@ -199,7 +184,6 @@ fn call_tool(request: &Value, id: Value) -> Value {
         "search" => run_search(&args),
         "info" => run_info(&args),
         "versions" => run_versions(&args),
-        "download" => run_download(&args),
         other => Err(format!("不明なツールです: {other}")),
     };
 
@@ -293,7 +277,7 @@ fn run_info(args: &Value) -> Result<Value, String> {
     let found = crate::fdroid::lookup(&package, false)?;
     let found = found.ok_or_else(|| {
         format!(
-            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
+            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
         )
     })?;
     let selected = found
@@ -323,7 +307,7 @@ fn run_versions(args: &Value) -> Result<Value, String> {
     let found = crate::fdroid::lookup(&package, false)?;
     let found = found.ok_or_else(|| {
         format!(
-            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
+            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
         )
     })?;
     let mut rows: Vec<Value> = Vec::new();
@@ -337,68 +321,6 @@ fn run_versions(args: &Value) -> Result<Value, String> {
     }
     rows.truncate(limit);
     Ok(Value::Array(rows))
-}
-
-fn run_download(args: &Value) -> Result<Value, String> {
-    let package = text_of(args, "package");
-    if package.is_empty() {
-        return Err("package が空です".to_string());
-    }
-    let source = {
-        let raw = text_of(args, "source");
-        if raw.is_empty() {
-            "fdroid".to_string()
-        } else {
-            raw
-        }
-    };
-    if source != "fdroid" {
-        return Err(format!("{source} の取得は CLI を使ってください"));
-    }
-    let version = {
-        let raw = text_of(args, "version");
-        if raw.is_empty() {
-            "latest".to_string()
-        } else {
-            raw
-        }
-    };
-    let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| {
-        format!(
-            "{package} は F-Droid の索引にありません。URL を入手した場合は download で保存できます"
-        )
-    })?;
-    let selected = found
-        .version(&version)
-        .ok_or_else(|| format!("{package} に版 {version} はありません"))?;
-    let asset = crate::fdroid::asset(&found, selected);
-    let out = {
-        let raw = text_of(args, "out");
-        if raw.is_empty() {
-            ".".to_string()
-        } else {
-            raw
-        }
-    };
-    let dry_run = args
-        .get("dry_run")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let options = crate::download::Options {
-        out_dir: std::path::PathBuf::from(out),
-        dry_run,
-        verify: true,
-    };
-    let path = crate::download::download(&asset, &options)?;
-    Ok(json!({
-        "package": package,
-        "file": path.display().to_string(),
-        "size": asset.size,
-        "sha256": asset.sha256,
-        "url": asset.url,
-        "dry_run": dry_run,
-    }))
 }
 
 fn run_doctor() -> Result<Value, String> {
