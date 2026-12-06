@@ -5,7 +5,8 @@ use std::sync::mpsc::{channel, Sender};
 const PROTOCOL: &str = "2024-11-05";
 
 pub fn serve() -> Result<i32, (i32, String)> {
-    let writer = Writer::start();
+    let (tx, rx) = channel::<String>();
+    let writer = Writer::start(rx, tx.clone());
 
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -56,7 +57,7 @@ pub fn serve() -> Result<i32, (i32, String)> {
                 "result": {"tools": tools()}
             })),
             "tools/call" => {
-                let sender = writer.sender();
+                let sender = tx.clone();
                 let owned = request.clone();
                 std::thread::spawn(move || {
                     let reply = call_tool(&owned, id);
@@ -77,13 +78,11 @@ pub fn serve() -> Result<i32, (i32, String)> {
 
 struct Writer {
     tx: Sender<String>,
-    /// 送信用の控え。shutdown で drop して出力スレッドを終わらせる。
     keepalive: Sender<String>,
 }
 
 impl Writer {
-    fn start() -> Self {
-        let (tx, rx) = channel::<String>();
+    fn start(rx: std::sync::mpsc::Receiver<String>, tx: Sender<String>) -> Self {
         let keepalive = tx.clone();
         std::thread::spawn(move || {
             let out = io::stdout();
@@ -104,12 +103,6 @@ impl Writer {
         let _ = self.tx.send(value.to_string());
     }
 
-    fn sender(&self) -> Sender<String> {
-        self.tx.clone()
-    }
-
-    /// 出力スレッドは join しない。tool 実行スレッドが送信元を保持している間は
-    /// join が返らないため、書き込みを済ませてから process ごと終了する。
     fn shutdown(mut self) {
         drop(std::mem::replace(&mut self.keepalive, self.tx.clone()));
         drop(self.tx);
@@ -120,7 +113,7 @@ fn tools() -> Value {
     json!([
         {
             "name": "search",
-            "description": "アプリを検索する。対応する取得元は fdroid。",
+            "description": "アプリを検索する。source は apkpure (既定) か fdroid。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -158,13 +151,22 @@ fn tools() -> Value {
             }
         },
         {
-            "name": "sources",
-            "description": "取得元の一覧を返す。",
-            "inputSchema": {"type": "object", "properties": {}}
+            "name": "download",
+            "description": "APK を取得して保存先を返す。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "package": {"type": "string"},
+                    "version": {"type": "string"},
+                    "source": {"type": "string"},
+                    "out": {"type": "string"}
+                },
+                "required": ["package"]
+            }
         },
         {
-            "name": "doctor",
-            "description": "疎通と保存先を確認する。",
+            "name": "sources",
+            "description": "取得元の一覧を返す。",
             "inputSchema": {"type": "object", "properties": {}}
         }
     ])
@@ -177,13 +179,13 @@ fn call_tool(request: &Value, id: Value) -> Value {
 
     let result = match name {
         "sources" => Ok(json!([
-            {"source": "fdroid", "kind": "index-v2"},
-            {"source": "play", "kind": "dispenser"}
+            {"source": "apkpure", "kind": "protobuf"},
+            {"source": "fdroid", "kind": "index-v2"}
         ])),
-        "doctor" => run_doctor(),
         "search" => run_search(&args),
         "info" => run_info(&args),
         "versions" => run_versions(&args),
+        "download" => run_download(&args),
         other => Err(format!("不明なツールです: {other}")),
     };
 
@@ -208,6 +210,15 @@ fn text_of(args: &Value, key: &str) -> String {
         .to_string()
 }
 
+fn source_of(args: &Value) -> String {
+    let raw = text_of(args, "source");
+    if raw.is_empty() {
+        "apkpure".to_string()
+    } else {
+        raw
+    }
+}
+
 fn number_of(args: &Value, key: &str, fallback: usize) -> usize {
     args.get(key)
         .and_then(|v| v.as_u64())
@@ -221,33 +232,32 @@ fn run_search(args: &Value) -> Result<Value, String> {
         return Err("query が空です".to_string());
     }
     let limit = number_of(args, "limit", 20);
-    let source = {
-        let raw = text_of(args, "source");
-        if raw.is_empty() {
-            "fdroid".to_string()
-        } else {
-            raw
+    let source = source_of(args);
+    match source.as_str() {
+        "apkpure" => {
+            let apps = crate::apkpure::search(&query, limit, 1)?;
+            serde_json::to_value(apps).map_err(|e| e.to_string())
         }
-    };
-    if source != "fdroid" {
-        return Err(format!("{source} の検索は未対応です"));
+        "fdroid" => {
+            let metas = crate::fdroid::search(&query, limit, false)?;
+            let rows: Vec<Value> = metas
+                .iter()
+                .map(|meta| {
+                    json!({
+                        "source": "fdroid",
+                        "package": meta.package,
+                        "name": meta.name,
+                        "summary": meta.summary,
+                        "version_name": meta.version_name,
+                        "version_code": meta.version_code,
+                        "size": meta.size,
+                    })
+                })
+                .collect();
+            Ok(Value::Array(rows))
+        }
+        other => Err(format!("不明な取得元です: {other}")),
     }
-    let metas = crate::fdroid::search(&query, limit, false)?;
-    let rows: Vec<Value> = metas
-        .iter()
-        .map(|meta| {
-            json!({
-                "source": "fdroid",
-                "package": meta.package,
-                "name": meta.name,
-                "summary": meta.summary,
-                "version_name": meta.version_name,
-                "version_code": meta.version_code,
-                "size": meta.size,
-            })
-        })
-        .collect();
-    Ok(Value::Array(rows))
 }
 
 fn run_info(args: &Value) -> Result<Value, String> {
@@ -255,14 +265,7 @@ fn run_info(args: &Value) -> Result<Value, String> {
     if package.is_empty() {
         return Err("package が空です".to_string());
     }
-    let source = {
-        let raw = text_of(args, "source");
-        if raw.is_empty() {
-            "fdroid".to_string()
-        } else {
-            raw
-        }
-    };
+    let source = source_of(args);
     let version = {
         let raw = text_of(args, "version");
         if raw.is_empty() {
@@ -271,20 +274,31 @@ fn run_info(args: &Value) -> Result<Value, String> {
             raw
         }
     };
-    if source != "fdroid" {
-        return Err(format!("{source} の詳細取得は CLI を使ってください"));
+    match source.as_str() {
+        "apkpure" => {
+            let detail = crate::apkpure::detail(&package)?
+                .ok_or_else(|| format!("{package} は apkpure にありません"))?;
+            let chosen = if version == "latest" {
+                None
+            } else if let Ok(code) = version.parse::<i64>() {
+                detail.versions.iter().find(|v| v.version_code == code)
+            } else {
+                detail.versions.iter().find(|v| v.version_name == version)
+            };
+            let app = detail.to_app(chosen);
+            serde_json::to_value(&app).map_err(|e| e.to_string())
+        }
+        "fdroid" => {
+            let found = crate::fdroid::lookup(&package, false)?
+                .ok_or_else(|| format!("{package} は fdroid にありません"))?;
+            let selected = found
+                .version(&version)
+                .ok_or_else(|| format!("{package} に版 {version} はありません"))?;
+            let app = found.to_app(&package, selected);
+            serde_json::to_value(&app).map_err(|e| e.to_string())
+        }
+        other => Err(format!("不明な取得元です: {other}")),
     }
-    let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| {
-        format!(
-            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
-        )
-    })?;
-    let selected = found
-        .version(&version)
-        .ok_or_else(|| format!("{package} に版 {version} はありません"))?;
-    let app = found.to_app(&package, selected);
-    serde_json::to_value(&app).map_err(|e| e.to_string())
 }
 
 fn run_versions(args: &Value) -> Result<Value, String> {
@@ -293,60 +307,111 @@ fn run_versions(args: &Value) -> Result<Value, String> {
         return Err("package が空です".to_string());
     }
     let limit = number_of(args, "limit", 20);
-    let source = {
-        let raw = text_of(args, "source");
+    let source = source_of(args);
+    match source.as_str() {
+        "apkpure" => {
+            let versions = crate::apkpure::versions(&package)?;
+            let mut rows: Vec<Value> = Vec::new();
+            for version in versions {
+                rows.push(json!({
+                    "version_name": version.version_name,
+                    "version_code": version.version_code,
+                    "size": version.size,
+                    "type": version.asset_type,
+                    "sha1": version.sha1,
+                }));
+            }
+            rows.truncate(limit);
+            Ok(Value::Array(rows))
+        }
+        "fdroid" => {
+            let found = crate::fdroid::lookup(&package, false)?
+                .ok_or_else(|| format!("{package} は fdroid にありません"))?;
+            let mut rows: Vec<Value> = Vec::new();
+            for version in &found.versions {
+                rows.push(json!({
+                    "version_name": version.version_name,
+                    "version_code": version.version_code,
+                    "size": version.size,
+                }));
+            }
+            rows.truncate(limit);
+            Ok(Value::Array(rows))
+        }
+        other => Err(format!("不明な取得元です: {other}")),
+    }
+}
+
+fn run_download(args: &Value) -> Result<Value, String> {
+    let package = text_of(args, "package");
+    if package.is_empty() {
+        return Err("package が空です".to_string());
+    }
+    let source = source_of(args);
+    let version = {
+        let raw = text_of(args, "version");
         if raw.is_empty() {
-            "fdroid".to_string()
+            "latest".to_string()
         } else {
             raw
         }
     };
-    if source != "fdroid" {
-        return Err(format!("{source} の版一覧は CLI を使ってください"));
-    }
-    let found = crate::fdroid::lookup(&package, false)?;
-    let found = found.ok_or_else(|| {
-        format!(
-            "{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません"
-        )
-    })?;
-    let mut rows: Vec<Value> = Vec::new();
-    for version in &found.versions {
-        rows.push(json!({
-            "version_name": version.version_name,
-            "version_code": version.version_code,
-            "size": version.size,
-            "sha256": version.sha256,
-        }));
-    }
-    rows.truncate(limit);
-    Ok(Value::Array(rows))
-}
-
-fn run_doctor() -> Result<Value, String> {
-    let state_dir = crate::state::state_dir();
-    let cache_ok = crate::state::ensure_dir(&crate::state::cache_dir()).is_ok();
-    let mut rows = vec![json!({
-        "check": "state",
-        "ok": true,
-        "detail": state_dir.display().to_string()
-    })];
-    rows.push(json!({
-        "check": "cache",
-        "ok": cache_ok,
-        "detail": crate::state::cache_dir().display().to_string()
-    }));
-    match crate::http::get(crate::fdroid::REPO_INDEX) {
-        Ok(response) => rows.push(json!({
-            "check": "fdroid",
-            "ok": response.status == 200,
-            "detail": format!("HTTP {} / {} bytes", response.status, response.body.len())
-        })),
-        Err(error) => rows.push(json!({
-            "check": "fdroid",
-            "ok": false,
-            "detail": error.message()
-        })),
-    }
-    Ok(Value::Array(rows))
+    let asset = match source.as_str() {
+        "apkpure" => {
+            let detail = crate::apkpure::detail(&package)?
+                .ok_or_else(|| format!("{package} は apkpure にありません"))?;
+            let chosen = if version == "latest" {
+                detail
+                    .latest
+                    .clone()
+                    .ok_or_else(|| format!("{package} に配布物がありません"))?
+            } else if let Ok(code) = version.parse::<i64>() {
+                detail
+                    .versions
+                    .iter()
+                    .find(|v| v.version_code == code)
+                    .cloned()
+                    .ok_or_else(|| format!("{package} に版 {code} はありません"))?
+            } else {
+                detail
+                    .versions
+                    .iter()
+                    .find(|v| v.version_name == version)
+                    .cloned()
+                    .ok_or_else(|| format!("{package} に版 {version} はありません"))?
+            };
+            crate::apkpure::asset(&chosen)
+        }
+        "fdroid" => {
+            let found = crate::fdroid::lookup(&package, false)?
+                .ok_or_else(|| format!("{package} は fdroid にありません"))?;
+            let selected = found
+                .version(&version)
+                .ok_or_else(|| format!("{package} に版 {version} はありません"))?;
+            crate::fdroid::asset(&found, selected)
+        }
+        other => return Err(format!("不明な取得元です: {other}")),
+    };
+    let out = {
+        let raw = text_of(args, "out");
+        if raw.is_empty() {
+            ".".to_string()
+        } else {
+            raw
+        }
+    };
+    let options = crate::download::Options {
+        out_dir: std::path::PathBuf::from(out),
+        dry_run: false,
+        verify: true,
+    };
+    let path = crate::download::download(&asset, &options)?;
+    Ok(json!({
+        "package": package,
+        "file": path.display().to_string(),
+        "size": asset.size,
+        "sha1": asset.sha1,
+        "sha256": asset.sha256,
+        "url": asset.url,
+    }))
 }

@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::time::Duration;
 
 pub const USER_AGENT: &str = concat!("apk-dl/", env!("CARGO_PKG_VERSION"));
@@ -30,17 +31,61 @@ pub fn agent() -> ureq::Agent {
         .build()
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Method {
+    Get,
+}
+
 pub struct Request {
+    #[allow(dead_code)]
+    pub method: Method,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    pub content_type: Option<String>,
 }
 
 impl Request {
     pub fn get(url: impl Into<String>) -> Self {
         Request {
+            method: Method::Get,
             url: url.into(),
             headers: Vec::new(),
+            body: None,
+            content_type: None,
+        }
+    }
+
+    pub fn header(mut self, key: &str, value: &str) -> Self {
+        self.headers.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// 4xx も含めて応答を返す。拒否の判定は呼び出し側が行う。
+    pub fn send_allow_error(&self) -> Result<Response, HttpError> {
+        let agent = agent();
+        let mut req = agent.get(&self.url);
+        for (key, value) in &self.headers {
+            req = req.set(key, value);
+        }
+        let req = match (&self.body, &self.content_type) {
+            (Some(body), Some(kind)) => req.set("Content-Type", kind).send_bytes(body),
+            (Some(body), None) => req.send_bytes(body),
+            _ => req.call(),
+        };
+        match req {
+            Ok(resp) => read_response(resp),
+            Err(ureq::Error::Status(code, resp)) => {
+                let content_type = resp.header("Content-Type").unwrap_or("").to_string();
+                let mut buf = Vec::new();
+                let _ = resp.into_reader().read_to_end(&mut buf);
+                Ok(Response {
+                    status: code,
+                    content_type,
+                    body: buf,
+                })
+            }
+            Err(ureq::Error::Transport(t)) => Err(HttpError::Transport(t.to_string())),
         }
     }
 
@@ -50,9 +95,14 @@ impl Request {
         for (key, value) in &self.headers {
             req = req.set(key, value);
         }
-        let resp = req.call().map_err(|e| classify(e, &self.url))?;
+        let req = match (&self.body, &self.content_type) {
+            (Some(body), Some(kind)) => req.set("Content-Type", kind).send_bytes(body),
+            (Some(body), None) => req.send_bytes(body),
+            _ => req.call(),
+        };
+        let resp = req.map_err(|e| classify(e, &self.url))?;
         let status = resp.status();
-        let content_type = resp.header("Content-Type").unwrap_or_default().to_string();
+        let content_type = resp.header("Content-Type").unwrap_or("").to_string();
         let mut buf = Vec::new();
         resp.into_reader()
             .read_to_end(&mut buf)
@@ -68,15 +118,15 @@ impl Request {
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: u16,
+    #[allow(dead_code)]
     pub content_type: String,
     pub body: Vec<u8>,
 }
 
-impl Response {}
-
 fn classify(e: ureq::Error, url: &str) -> HttpError {
     match e {
-        ureq::Error::Status(code, _) => {
+        ureq::Error::Status(code, resp) => {
+            let _ = resp;
             if code == 403 || code == 429 {
                 return HttpError::Refused(code, url.to_string());
             }
@@ -128,4 +178,16 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-use std::io::Read;
+fn read_response(resp: ureq::Response) -> Result<Response, HttpError> {
+    let status = resp.status();
+    let content_type = resp.header("Content-Type").unwrap_or("").to_string();
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .read_to_end(&mut buf)
+        .map_err(|e| HttpError::Transport(e.to_string()))?;
+    Ok(Response {
+        status,
+        content_type,
+        body: buf,
+    })
+}

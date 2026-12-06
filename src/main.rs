@@ -1,3 +1,5 @@
+mod apkpure;
+mod codec;
 mod download;
 mod fdroid;
 mod fsutil;
@@ -5,6 +7,7 @@ mod http;
 mod mcp;
 mod model;
 mod state;
+mod wire;
 
 use model::App;
 use std::path::PathBuf;
@@ -22,77 +25,55 @@ apk-dl - APK の CLI/MCP クライアント
   versions  <package>    版の一覧を表示する
   get       <package>    APK を保存する
   sources                取得元を一覧する
-  cache                  キャッシュを表示・削除する
-  doctor                 疎通と保存先を確認する
   mcp                    MCP サーバーを起動する
   version                バージョンを表示する
   help                   このヘルプ
 
-取得元は F-Droid 公式リポジトリのみです。
-F-Droid に登録の無いパッケージは取得できません。
+取得元:
+  apkpure               APKPure API（既定）
+  fdroid                F-Droid 公式リポジトリ
 
 共通オプション:
+  --source <name>   取得元。apkpure (既定) / fdroid
   --json            結果を JSON で表示する
   --limit <n>       検索の上限。既定 20
   --version <v>     版を versionCode か versionName で指定する
   --out <dir>       保存先。既定はカレント
-  -f, --force       キャッシュを無視する
+  -f, --force       版一覧を取得し直す
   --no-verify       取得後の照合を行わない
-  --dry-run         取得せず保存先だけ表示する
 
 各コマンドのヘルプは `apk-dl help <command>` で表示します。
 ";
 
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
-        Ok(code) => ExitCode::from(code as u8),
-        Err((code, message)) => {
-            eprintln!("apk-dl: {message}");
-            ExitCode::from(code as u8)
-        }
-    }
-}
-
-type CliResult = Result<i32, (i32, String)>;
-
 const COMMAND_HELP: &[(&str, &str)] = &[
     (
         "search",
-        "使い方: apk-dl search <query> [--json] [--limit <n>] [--force]\n\
+        "使い方: apk-dl search <query> [--source apkpure|fdroid] [--json] [--limit <n>]\n\
          \n\
-         F-Droid の索引から名前・パッケージ名・概要を部分一致で検索します。\n",
+         APKPure は名前・パッケージ名で検索します。F-Droid は索引の部分一致です。\n",
     ),
     (
         "info",
-        "使い方: apk-dl info <package> [--json] [--version <v>] [--force]\n\
+        "使い方: apk-dl info <package> [--source apkpure|fdroid] [--json] [--version <v>]\n\
          \n\
          パッケージの詳細を表示します。--version は versionCode か versionName です。\n",
     ),
     (
         "versions",
-        "使い方: apk-dl versions <package> [--json] [--limit <n>] [--force]\n\
+        "使い方: apk-dl versions <package> [--source apkpure|fdroid] [--json] [--limit <n>] [--force]\n\
          \n\
          版の一覧を表示します。既定は versionCode の降順です。\n",
     ),
     (
         "get",
-        "使い方: apk-dl get <package> [--out <dir>] [--version <v>] [--dry-run]\n\
+        "使い方: apk-dl get <package> [--source apkpure|fdroid] [--out <dir>] [--version <v>]\n\
          \n\
-         APK を取得して保存します。サイズと SHA-256 を照合し、\n\
+         APK を取得して保存します。SHA-1 が分かる場合は照合し、\n\
          一致しないファイルは破棄します。\n",
     ),
     (
         "sources",
         "使い方: apk-dl sources [--json]\n\n利用できる取得元を表示します。\n",
-    ),
-    (
-        "cache",
-        "使い方: apk-dl cache [--clear] [--json]\n\nキャッシュの場所を表示します。--clear で削除します。\n",
-    ),
-    (
-        "doctor",
-        "使い方: apk-dl doctor [--json]\n\n保存先と取得元への疎通を確認します。\n",
     ),
     (
         "mcp",
@@ -115,6 +96,19 @@ fn command_help(command: &str) -> Option<&'static str> {
         .map(|(_, text)| *text)
 }
 
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args) {
+        Ok(code) => ExitCode::from(code as u8),
+        Err((code, message)) => {
+            eprintln!("apk-dl: {message}");
+            ExitCode::from(code as u8)
+        }
+    }
+}
+
+type CliResult = Result<i32, (i32, String)>;
+
 fn run(args: &[String]) -> CliResult {
     let command = match args.first() {
         Some(value) => value.as_str(),
@@ -123,13 +117,9 @@ fn run(args: &[String]) -> CliResult {
             return Ok(0);
         }
     };
-
-    // `apk-dl <command> --help` と `apk-dl help <command>` を、
-    // オプション解析より先に処理する。
     let rest = &args[1..];
     if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
-        let text = command_help(command).map_or(USAGE, |help| help);
-        print!("{text}");
+        print!("{}", command_help(command).unwrap_or(USAGE));
         return Ok(0);
     }
     if command == "help" {
@@ -155,8 +145,6 @@ fn run(args: &[String]) -> CliResult {
         "info" => cmd_info(&opts),
         "versions" => cmd_versions(&opts),
         "get" => cmd_get(&opts),
-        "cache" => cmd_cache(&opts),
-        "doctor" => cmd_doctor(&opts),
         "mcp" => mcp::serve(),
         other => Err((2, format!("不明なコマンドです: {other}"))),
     }
@@ -165,6 +153,7 @@ fn run(args: &[String]) -> CliResult {
 #[derive(Debug)]
 struct Opts {
     positional: Vec<String>,
+    source: String,
     json: bool,
     limit: usize,
     version: String,
@@ -172,13 +161,13 @@ struct Opts {
     force: bool,
     verify: bool,
     dry_run: bool,
-    clear: bool,
 }
 
 impl Opts {
     fn parse(args: &[String]) -> Result<Self, (i32, String)> {
         let mut opts = Opts {
             positional: Vec::new(),
+            source: "apkpure".to_string(),
             json: false,
             limit: 20,
             version: "latest".to_string(),
@@ -186,11 +175,17 @@ impl Opts {
             force: false,
             verify: true,
             dry_run: false,
-            clear: false,
         };
         let mut index = 0;
         while let Some(arg) = args.get(index) {
             match arg.as_str() {
+                "--source" => {
+                    index += 1;
+                    opts.source = args
+                        .get(index)
+                        .cloned()
+                        .ok_or((2, "--source に値がありません".to_string()))?;
+                }
                 "--json" => opts.json = true,
                 "--limit" => {
                     index += 1;
@@ -220,13 +215,15 @@ impl Opts {
                 "-f" | "--force" => opts.force = true,
                 "--no-verify" => opts.verify = false,
                 "--dry-run" => opts.dry_run = true,
-                "--clear" => opts.clear = true,
                 other if other.starts_with('-') && other != "-" => {
                     return Err((2, format!("不明なオプションです: {other}")));
                 }
                 other => opts.positional.push(other.to_string()),
             }
             index += 1;
+        }
+        if opts.source != "apkpure" && opts.source != "fdroid" {
+            return Err((2, format!("不明な取得元です: {}", opts.source)));
         }
         Ok(opts)
     }
@@ -240,11 +237,25 @@ impl Opts {
 }
 
 fn cmd_sources(opts: &Opts) -> CliResult {
+    let rows = [
+        ("apkpure", "protobuf", "APKPure API"),
+        ("fdroid", "index-v2", "F-Droid 公式リポジトリ"),
+    ];
     if opts.json {
-        println!(r#"[{{"source":"fdroid","kind":"index-v2"}}]"#);
+        let values: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|(name, kind, note)| {
+                serde_json::json!({"source": name, "kind": kind, "note": note})
+            })
+            .collect();
+        let text = serde_json::to_string_pretty(&values)
+            .map_err(|e| (6, format!("JSON を作れません: {e}")))?;
+        println!("{text}");
         return Ok(0);
     }
-    println!("fdroid  index-v2  F-Droid 公式リポジトリ");
+    for (name, kind, note) in rows {
+        println!("{name:<8} {kind:<10} {note}");
+    }
     Ok(0)
 }
 
@@ -253,63 +264,125 @@ fn cmd_search(opts: &Opts) -> CliResult {
     if query.trim().is_empty() {
         return Err((2, "検索語が空です".to_string()));
     }
-    let metas = fdroid::search(query, opts.limit, opts.force).map_err(|e| (4, e))?;
-    let apps: Vec<App> = metas.iter().map(App::from_meta).collect();
+    let apps = match opts.source.as_str() {
+        "apkpure" => apkpure::search(query, opts.limit, 1).map_err(|e| (4, e))?,
+        _ => {
+            let metas = fdroid::search(query, opts.limit, opts.force).map_err(|e| (4, e))?;
+            metas
+                .iter()
+                .map(|meta| App::from_meta("fdroid", meta))
+                .collect()
+        }
+    };
     emit(&apps, opts)
 }
 
 fn cmd_info(opts: &Opts) -> CliResult {
     let package = opts.first()?;
-    let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
-    let selected = found
-        .version(&opts.version)
-        .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
-    let app = found.to_app(package, selected);
-    emit(&[app], opts)
+    let wanted = opts.version.trim();
+    let is_latest = wanted.is_empty() || wanted == "latest";
+    match opts.source.as_str() {
+        "apkpure" => {
+            let detail = apkpure::detail(package)
+                .map_err(|e| (4, e))?
+                .ok_or_else(|| (1, format!("{package} は apkpure にありません")))?;
+            let chosen = select_version(&detail.versions, &detail.latest, &opts.version);
+            if chosen.is_none() && !is_latest {
+                return Err((1, format!("{package} に版 {wanted} はありません")));
+            }
+            emit(&[detail.to_app(chosen)], opts)
+        }
+        _ => {
+            let found = fdroid::lookup(package, opts.force)
+                .map_err(|e| (4, e))?
+                .ok_or_else(|| (1, format!("{package} は fdroid にありません")))?;
+            let chosen = found.version(&opts.version);
+            if chosen.is_none() && !is_latest {
+                return Err((1, format!("{package} に版 {wanted} はありません")));
+            }
+            let version = match chosen {
+                Some(value) => value,
+                None => match found.versions.first() {
+                    Some(value) => value,
+                    None => return Err((1, format!("{package} に版がありません"))),
+                },
+            };
+            emit(&[found.to_app(package, version)], opts)
+        }
+    }
+}
+
+fn select_version<'a>(
+    versions: &'a [apkpure::Version],
+    latest: &'a Option<apkpure::Version>,
+    want: &str,
+) -> Option<&'a apkpure::Version> {
+    let trimmed = want.trim();
+    if trimmed.is_empty() || trimmed == "latest" {
+        return None;
+    }
+    if let Ok(code) = trimmed.parse::<i64>() {
+        if let Some(found) = versions.iter().find(|v| v.version_code == code) {
+            return Some(found);
+        }
+    }
+    let _ = latest;
+    versions.iter().find(|v| v.version_name == trimmed)
 }
 
 fn cmd_versions(opts: &Opts) -> CliResult {
     let package = opts.first()?;
-    let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
-    let mut rows = Vec::new();
-    for version in &found.versions {
-        rows.push((
-            version.version_name.clone(),
-            version.version_code,
-            version.size,
-            http::unix_ms_to_date(version.added_ms),
-        ));
+    let mut rows: Vec<serde_json::Value> = Vec::new();
+    match opts.source.as_str() {
+        "apkpure" => {
+            let versions = apkpure::versions(package).map_err(|e| (4, e))?;
+            if versions.is_empty() {
+                return Err((1, format!("{package} の版が取得できません")));
+            }
+            for version in &versions {
+                rows.push(serde_json::json!({
+                    "version_name": version.version_name,
+                    "version_code": version.version_code,
+                    "size": version.size,
+                    "type": version.asset_type,
+                    "sha1": version.sha1,
+                }));
+            }
+        }
+        _ => {
+            let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
+            let found = found.ok_or_else(|| (1, format!("{package} は fdroid にありません")))?;
+            for version in &found.versions {
+                rows.push(serde_json::json!({
+                    "version_name": version.version_name,
+                    "version_code": version.version_code,
+                    "size": version.size,
+                    "added": http::unix_ms_to_date(version.added_ms),
+                }));
+            }
+        }
     }
     if opts.limit > 0 && rows.len() > opts.limit {
         rows.truncate(opts.limit);
     }
     if opts.json {
-        let items: Vec<serde_json::Value> = rows
-            .iter()
-            .map(|(name, code, size, added)| {
-                serde_json::json!({
-                    "version_name": name,
-                    "version_code": code,
-                    "size": size,
-                    "added": added,
-                })
-            })
-            .collect();
-        let text = serde_json::to_string_pretty(&items)
+        let text = serde_json::to_string_pretty(&rows)
             .map_err(|e| (6, format!("JSON を作れません: {e}")))?;
         println!("{text}");
         return Ok(0);
     }
-    println!("{:<18} {:>12} {:>12}  added", "version", "code", "size");
-    for (name, code, size, added) in rows {
+    println!("{:<20} {:>12} {:>12}  type", "version", "code", "size");
+    for row in &rows {
+        let name = row["version_name"].as_str().unwrap_or("");
+        let code = row["version_code"].as_i64().unwrap_or(0);
+        let size = row["size"].as_u64().unwrap_or(0);
+        let kind = row["type"].as_str().unwrap_or("");
         println!(
-            "{:<18} {:>12} {:>12}  {}",
-            truncate(&name, 18),
+            "{:<20} {:>12} {:>12}  {}",
+            truncate(name, 20),
             code,
             http::human_size(size),
-            added
+            kind
         );
     }
     Ok(0)
@@ -317,12 +390,32 @@ fn cmd_versions(opts: &Opts) -> CliResult {
 
 fn cmd_get(opts: &Opts) -> CliResult {
     let package = opts.first()?;
-    let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
-    let found = found.ok_or_else(|| (1, format!("{package} は F-Droid の索引にありません。F-Droid 未登録のパッケージは取得できません")))?;
-    let selected = found
-        .version(&opts.version)
-        .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
-    let asset = fdroid::asset(&found, selected);
+    let asset = match opts.source.as_str() {
+        "apkpure" => {
+            let detail = apkpure::detail(package)
+                .map_err(|e| (4, e))?
+                .ok_or_else(|| (1, format!("{package} は apkpure にありません")))?;
+            let wanted = opts.version.trim();
+            let is_latest = wanted.is_empty() || wanted == "latest";
+            let chosen = match select_version(&detail.versions, &detail.latest, &opts.version) {
+                Some(version) => version.clone(),
+                None if is_latest => detail
+                    .latest
+                    .clone()
+                    .ok_or_else(|| (1, format!("{package} に配布物がありません")))?,
+                None => return Err((1, format!("{package} に版 {wanted} はありません"))),
+            };
+            apkpure::asset(&chosen)
+        }
+        _ => {
+            let found = fdroid::lookup(package, opts.force).map_err(|e| (4, e))?;
+            let found = found.ok_or_else(|| (1, format!("{package} は fdroid にありません")))?;
+            let version = found
+                .version(&opts.version)
+                .ok_or_else(|| (1, format!("{package} に版 {} はありません", opts.version)))?;
+            fdroid::asset(&found, version)
+        }
+    };
     let options = download::Options {
         out_dir: opts.out.clone(),
         dry_run: opts.dry_run,
@@ -334,88 +427,15 @@ fn cmd_get(opts: &Opts) -> CliResult {
             "package": package,
             "file": path.display().to_string(),
             "size": asset.size,
+            "sha1": asset.sha1,
             "sha256": asset.sha256,
             "url": asset.url,
-            "dry_run": opts.dry_run,
         });
         let text = serde_json::to_string_pretty(&value)
             .map_err(|e| (6, format!("JSON を作れません: {e}")))?;
         println!("{text}");
-    } else if opts.dry_run {
-        println!("取得予定: {}", path.display());
-        println!("URL: {}", asset.url);
     } else {
         println!("{}", path.display());
-    }
-    Ok(0)
-}
-
-fn cmd_cache(opts: &Opts) -> CliResult {
-    if opts.clear {
-        let removed =
-            state::clear_cache().map_err(|e| (5, format!("キャッシュを削除できません: {e}")))?;
-        if opts.json {
-            println!("{{\"removed\": {removed}}}");
-        } else {
-            println!("キャッシュを削除しました: {removed} 件");
-        }
-        return Ok(0);
-    }
-    let dir = state::cache_dir();
-    if opts.json {
-        let value = serde_json::Value::String(dir.display().to_string());
-        println!("{{\"dir\": {value}}}");
-    } else {
-        println!("{}", dir.display());
-    }
-    Ok(0)
-}
-
-fn cmd_doctor(opts: &Opts) -> CliResult {
-    let mut checks: Vec<(String, bool, String)> = Vec::new();
-    let state_dir = state::state_dir();
-    checks.push((
-        "state".to_string(),
-        state::ensure_dir(&state_dir).is_ok(),
-        state_dir.display().to_string(),
-    ));
-    checks.push((
-        "cache".to_string(),
-        state::ensure_dir(&state::cache_dir()).is_ok(),
-        state::cache_dir().display().to_string(),
-    ));
-
-    match http::get(fdroid::REPO_INDEX) {
-        Ok(response) => checks.push((
-            "fdroid".to_string(),
-            response.status == 200,
-            format!(
-                "HTTP {} / {} / {} bytes",
-                response.status,
-                response.content_type,
-                response.body.len()
-            ),
-        )),
-        Err(error) => checks.push(("fdroid".to_string(), false, error.message())),
-    }
-
-    if opts.json {
-        let values: Vec<serde_json::Value> = checks
-            .iter()
-            .map(
-                |(name, ok, detail)| serde_json::json!({"check": name, "ok": ok, "detail": detail}),
-            )
-            .collect();
-        let text = serde_json::to_string_pretty(&values)
-            .map_err(|e| (6, format!("JSON を作れません: {e}")))?;
-        println!("{text}");
-    } else {
-        for (name, ok, detail) in &checks {
-            println!("{name:<8} {:<4} {detail}", if *ok { "ok" } else { "NG" });
-        }
-    }
-    if checks.iter().any(|(_, ok, _)| !ok) {
-        return Ok(1);
     }
     Ok(0)
 }
@@ -431,11 +451,15 @@ fn emit(apps: &[App], opts: &Opts) -> CliResult {
         println!("該当なし");
         return Ok(0);
     }
-    println!("{:<46} {:<20} {:>10}", "package", "version", "size");
+    println!(
+        "{:<7} {:<44} {:<20} {:>10}",
+        "source", "package", "version", "size"
+    );
     for app in apps {
         println!(
-            "{:<46} {:<20} {:>10}",
-            truncate(&app.package, 46),
+            "{:<7} {:<44} {:<20} {:>10}",
+            app.source,
+            truncate(&app.package, 44),
             truncate(&app.version_name, 20),
             http::human_size(app.size)
         );

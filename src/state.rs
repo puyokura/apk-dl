@@ -48,19 +48,3 @@ pub fn cache_put(key: &str, body: &[u8]) -> io::Result<()> {
     fs::write(&tmp, body)?;
     fs::rename(tmp, dir.join(key))
 }
-
-pub fn clear_cache() -> io::Result<usize> {
-    let dir = cache_dir();
-    if !dir.exists() {
-        return Ok(0);
-    }
-    let mut removed = 0;
-    for entry in fs::read_dir(&dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() && fs::remove_file(&path).is_ok() {
-            removed += 1;
-        }
-    }
-    Ok(removed)
-}

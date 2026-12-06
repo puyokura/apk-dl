@@ -2,7 +2,7 @@
 
 APK 配布元の CLI/MCP クライアント。
 
-取得元は F-Droid 公式リポジトリのみです。F-Droid に登録の無いパッケージは取得できません。`search` が空を返す場合、そのパッケージは索引にありません。
+取得元は APKPure と F-Droid 公式リポジトリの 2 つです。`--source` で選び、既定は APKPure です。
 
 ## インストール
 
@@ -15,40 +15,37 @@ cargo build --release
 ## クイックスタート
 
 ```sh
-apk-dl search connectbot
-apk-dl get org.connectbot --out ./downloads
+apk-dl search whatsapp
+apk-dl get com.facebook.aura --out ./downloads
 ```
 
 ## コマンド
 
 | コマンド | 説明 |
 |---|---|
-| `search <query>` | 名前・パッケージ名・概要で検索する |
+| `search <query>` | アプリを検索する |
 | `info <package>` | 詳細を表示する |
 | `versions <package>` | 版の一覧を表示する |
 | `get <package>` | APK を保存する |
 | `sources` | 取得元を一覧する |
-| `cache` | キャッシュを表示する。`--clear` で削除する |
-| `doctor` | 疎通と保存先を確認する |
 | `mcp` | MCP サーバーを起動する |
 | `version` | バージョンを表示する |
 | `help` | ヘルプを表示する |
 
-`get` と `info` は `--version` で版を指定できます。値は versionCode か versionName です。省略すると最新版を使います。
-
-各コマンドのヘルプは `apk-dl help <command>` か `apk-dl <command> --help` で表示します。
+`info` `versions` `get` は `--version` で版を指定できます。値は versionCode か versionName です。省略すると最新版を使います。存在しない版を指定した場合は、最新版で代替せずエラーにします。
 
 | オプション | 説明 |
 |---|---|
+| `--source <name>` | 取得元。`apkpure`（既定）または `fdroid` |
 | `--json` | 結果を JSON で表示する |
 | `--limit <n>` | 件数の上限。既定 20 |
 | `--version <v>` | 版を versionCode か versionName で指定する |
 | `--out <dir>` | 保存先。既定はカレント |
-| `-f`, `--force` | キャッシュを無視して取得し直す |
-| `--no-verify` | 取得後のダイジェスト照合を行わない |
+| `-f`, `--force` | F-Droid 索引を取得し直す |
+| `--no-verify` | 取得後の照合を行わない |
 | `--dry-run` | 取得せず保存先だけ表示する |
 
-取得したファイルはサイズと SHA-256 を照合してから確定します。照合に失敗したファイルは破棄します。
+取得したファイルは SHA-1 とサイズを照合してから確定します。APKPure は asset の SHA-1 を、F-Droid は SHA-256 を持ちます。照合に失敗したファイルは破棄します。
 
 | 終了コード | 意味 |
 |---|---|
@@ -74,13 +71,13 @@ apk-dl get org.connectbot --out ./downloads
 | macOS | `~/Library/Application Support/apk-dl/` |
 | Linux | `$XDG_CONFIG_HOME/apk-dl/`。未設定なら `~/.config/apk-dl/` |
 
-索引は 75 MB 前後あるため、一度取得したものを保存して再利用します。更新は `-f` か `cache --clear` で行います。
+APKPure は毎回サーバへ問い合わせます。F-Droid の索引は 75MB 前後あるため、一度取得したものを保存して再利用します。更新は `-f` で行います。
 
 ## MCP
 
 `apk-dl mcp` は stdio で JSON-RPC を話します。実装しているメソッドは `initialize`、`tools/list`、`tools/call`、`ping` です。
 
-ツールは `search`、`info`、`versions`、`sources`、`doctor` の 5 つです。
+ツールは `search`、`info`、`versions`、`download`、`sources` の 5 つです。`download` は `package` を受け取り、`source`・`version`・`out` を任意で取ります。
 
 ```json
 {

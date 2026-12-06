@@ -58,6 +58,7 @@ impl Package {
 
     pub fn to_app(&self, package: &str, version: &Version) -> App {
         App {
+            source: "fdroid".to_string(),
             package: package.to_string(),
             name: self.name.clone(),
             version_name: version.version_name.clone(),
@@ -76,6 +77,8 @@ impl Package {
             min_sdk: version.min_sdk,
             target_sdk: version.target_sdk,
             last_updated: http::unix_ms_to_date(version.added_ms),
+            rating: None,
+            developer: String::new(),
         }
     }
 }
@@ -356,6 +359,7 @@ pub fn asset(package: &Package, version: &Version) -> Asset {
         file_name: fsutil::safe_filename(&file_name),
         size: version.size,
         sha256: version.sha256.clone(),
+        sha1: String::new(),
     }
 }
 

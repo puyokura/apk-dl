@@ -2,6 +2,7 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct App {
+    pub source: String,
     pub package: String,
     pub name: String,
     pub version_name: String,
@@ -33,12 +34,17 @@ pub struct App {
     pub target_sdk: Option<i64>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub last_updated: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub developer: String,
 }
 
 impl App {
     /// 検索結果の軽量な行から作る。詳細は info で取る。
-    pub fn from_meta(meta: &crate::fdroid::Meta) -> Self {
+    pub fn from_meta(source: &str, meta: &crate::fdroid::Meta) -> Self {
         App {
+            source: source.to_string(),
             package: meta.package.clone(),
             name: meta.name.clone(),
             version_name: meta.version_name.clone(),
@@ -57,6 +63,8 @@ impl App {
             min_sdk: None,
             target_sdk: None,
             last_updated: String::new(),
+            rating: None,
+            developer: String::new(),
         }
     }
 }
@@ -67,4 +75,5 @@ pub struct Asset {
     pub file_name: String,
     pub size: u64,
     pub sha256: String,
+    pub sha1: String,
 }
