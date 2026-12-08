@@ -26,19 +26,35 @@ pub enum VerifyError {
     Io(String),
 }
 
-pub fn sha256_file(path: &Path) -> io::Result<String> {
-    use sha2::{Digest, Sha256};
+pub fn digest_file(path: &Path, algo: &str) -> io::Result<String> {
     let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
+    match algo {
+        "sha256" => {
+            use sha2::{Digest, Sha256};
+            let mut hasher = Sha256::new();
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            Ok(hex(&hasher.finalize()))
         }
-        hasher.update(&buf[..n]);
+        _ => {
+            use sha1::{Digest, Sha1};
+            let mut hasher = Sha1::new();
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            Ok(hex(&hasher.finalize()))
+        }
     }
-    Ok(hex(&hasher.finalize()))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -49,7 +65,12 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-pub fn verify(path: &Path, want_size: u64, want_sha256: &str) -> Result<(), VerifyError> {
+/// サイズとダイジェストを照合する。`digest` は (アルゴリズム名, 期待値)。
+pub fn verify(
+    path: &Path,
+    want_size: u64,
+    digest: Option<(&str, &str)>,
+) -> Result<(), VerifyError> {
     let got_size = fs::metadata(path)
         .map_err(|e| VerifyError::Io(e.to_string()))?
         .len();
@@ -59,13 +80,15 @@ pub fn verify(path: &Path, want_size: u64, want_sha256: &str) -> Result<(), Veri
             want: want_size,
         });
     }
-    if !want_sha256.is_empty() {
-        let got = sha256_file(path).map_err(|e| VerifyError::Io(e.to_string()))?;
-        if !got.eq_ignore_ascii_case(want_sha256) {
-            return Err(VerifyError::Digest {
-                got,
-                want: want_sha256.to_string(),
-            });
+    if let Some((algo, want)) = digest {
+        if !want.is_empty() {
+            let got = digest_file(path, algo).map_err(|e| VerifyError::Io(e.to_string()))?;
+            if !got.eq_ignore_ascii_case(want) {
+                return Err(VerifyError::Digest {
+                    got,
+                    want: want.to_string(),
+                });
+            }
         }
     }
     Ok(())

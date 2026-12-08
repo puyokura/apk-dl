@@ -46,7 +46,14 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
     drop(file);
 
     if options.verify {
-        match fsutil::verify(&part, asset.size, &asset.sha256) {
+        let digest = if !asset.sha1.is_empty() {
+            Some(("sha1", asset.sha1.as_str()))
+        } else if !asset.sha256.is_empty() {
+            Some(("sha256", asset.sha256.as_str()))
+        } else {
+            None
+        };
+        match fsutil::verify(&part, asset.size, digest) {
             Ok(()) => {}
             Err(VerifyError::Size { got, want }) => {
                 let _ = fs::remove_file(&part);
@@ -57,7 +64,8 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
             Err(VerifyError::Digest { got, want }) => {
                 let _ = fs::remove_file(&part);
                 return Err(format!(
-                    "SHA-256 が一致しないため破棄しました: 取得 {got} / 期待 {want}"
+                    "{:?} が一致しないため破棄しました: 取得 {got} / 期待 {want}",
+                    digest.map(|d| d.0).unwrap_or("digest")
                 ));
             }
             Err(VerifyError::Io(e)) => {
