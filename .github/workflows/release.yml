@@ -21,10 +21,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             archive: apk-dl-windows-x86_64.zip
             binary: apk-dl.exe
-          - os: macos-13
-            target: aarch64-apple-darwin
-            archive: apk-dl-macos-aarch64.tar.gz
-            binary: apk-dl
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -35,7 +31,6 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke
-        if: matrix.os != 'macos-13'
         shell: bash
         run: |
           set -euo pipefail
