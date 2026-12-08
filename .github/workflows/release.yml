@@ -21,7 +21,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             archive: apk-dl-windows-x86_64.zip
             binary: apk-dl.exe
-          - os: macos-latest
+          - os: macos-14
             target: aarch64-apple-darwin
             archive: apk-dl-macos-aarch64.tar.gz
             binary: apk-dl
@@ -35,7 +35,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke
-        if: matrix.os != 'macos-latest'
+        if: matrix.os != 'macos-14'
         shell: bash
         run: |
           set -euo pipefail
@@ -73,3 +73,4 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: false
+
