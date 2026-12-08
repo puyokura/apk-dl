@@ -15,8 +15,8 @@ cargo build --release
 ## クイックスタート
 
 ```sh
-apk-dl search whatsapp
-apk-dl get com.facebook.aura --out ./downloads
+apk-dl search termux
+apk-dl get com.termux --out ./downloads
 ```
 
 ## コマンド

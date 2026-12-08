@@ -174,7 +174,7 @@ fn take(reader: &mut Reader) -> String {
     }
 }
 
-/// AppDetailInfo を読む。フィールド番号は引き継ぎ元の実測値に一致させる。
+/// AppDetailInfo を読む。
 fn read_app_detail(reader: &mut Reader) -> Option<Package> {
     let mut package = Package {
         package: String::new(),
