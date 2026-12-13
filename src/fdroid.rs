@@ -7,8 +7,42 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt::Display;
 
-pub const REPO_INDEX: &str = "https://f-droid.org/repo/index-v2.json";
-pub const REPO_BASE: &str = "https://f-droid.org/repo";
+/// F-Droid 形式（index-v2）のリポジトリ。
+#[derive(Debug, Clone, Copy)]
+pub struct Repo {
+    pub name: &'static str,
+    pub index: &'static str,
+    pub base: &'static str,
+    pub cache_key: &'static str,
+}
+
+pub const F_DROID: Repo = Repo {
+    name: "fdroid",
+    index: "https://f-droid.org/repo/index-v2.json",
+    base: "https://f-droid.org/repo",
+    cache_key: "fdroid-index-v2.json",
+};
+
+pub const IZZY: Repo = Repo {
+    name: "izzy",
+    index: "https://apt.izzysoft.de/fdroid/repo/index-v2.json",
+    base: "https://apt.izzysoft.de/fdroid/repo",
+    cache_key: "izzy-index-v2.json",
+};
+
+pub const ARCHIVE: Repo = Repo {
+    name: "archive",
+    index: "https://f-droid.org/archive/index-v2.json",
+    base: "https://f-droid.org/archive",
+    cache_key: "fdroid-archive-index-v2.json",
+};
+
+pub const GUARDIAN: Repo = Repo {
+    name: "guardian",
+    index: "https://guardianproject.info/fdroid/repo/index-v2.json",
+    base: "https://guardianproject.info/fdroid/repo",
+    cache_key: "guardian-index-v2.json",
+};
 
 #[derive(Debug, Clone)]
 pub struct Version {
@@ -36,6 +70,8 @@ pub struct Package {
     pub versions: Vec<Version>,
     /// 取得元の base URL。先頭が公式、以降がミラー。
     pub bases: Vec<String>,
+    /// 取得元の名前。表示に使う。
+    pub repo_name: &'static str,
 }
 
 impl Package {
@@ -60,7 +96,7 @@ impl Package {
 
     pub fn to_app(&self, package: &str, version: &Version) -> App {
         App {
-            source: "fdroid".to_string(),
+            source: self.repo_name.to_string(),
             package: package.to_string(),
             name: self.name.clone(),
             version_name: version.version_name.clone(),
@@ -233,8 +269,8 @@ fn collect_versions(node: &RawPkg) -> Vec<Version> {
     out
 }
 
-fn fetch_index(force: bool) -> Result<Vec<u8>, String> {
-    let key = "fdroid-index-v2.json";
+fn fetch_index(repo: &Repo, force: bool) -> Result<Vec<u8>, String> {
+    let key = repo.cache_key;
     if !force {
         if let Some(body) = state::cache_get(key) {
             if !body.is_empty() {
@@ -242,7 +278,7 @@ fn fetch_index(force: bool) -> Result<Vec<u8>, String> {
             }
         }
     }
-    let response = http::get(REPO_INDEX).map_err(|e| e.message())?;
+    let response = http::get(repo.index).map_err(|e| e.message())?;
     if response.status != 200 {
         return Err(format!(
             "索引の取得に失敗しました: HTTP {}",
@@ -253,7 +289,7 @@ fn fetch_index(force: bool) -> Result<Vec<u8>, String> {
     Ok(response.body)
 }
 
-fn parse(raw: &[u8]) -> Result<(HashMap<String, RawPkg>, Vec<String>), String> {
+fn parse(raw: &[u8], base: &str) -> Result<(HashMap<String, RawPkg>, Vec<String>), String> {
     #[derive(Deserialize)]
     struct Root {
         #[serde(default)]
@@ -277,7 +313,7 @@ fn parse(raw: &[u8]) -> Result<(HashMap<String, RawPkg>, Vec<String>), String> {
         serde_json::from_slice(raw).map_err(|e| format!("索引を解釈できません: {e}"))?;
 
     // 公式を先頭に、HTTPS のミラーを 3 件まで。onion は使わない。
-    let mut bases = vec![REPO_BASE.to_string()];
+    let mut bases = vec![base.to_string()];
     if let Some(repo) = &root.repo {
         let candidates: Vec<&RawMirror> = repo
             .mirrors
@@ -295,16 +331,20 @@ fn parse(raw: &[u8]) -> Result<(HashMap<String, RawPkg>, Vec<String>), String> {
 }
 
 /// パッケージを引く。見つからないときは Ok(None)。版が空なら Err。
-pub fn lookup(package: &str, force: bool) -> Result<Option<Package>, String> {
-    let raw = fetch_index(force)?;
-    let (packages, bases) = parse(&raw)?;
+pub fn lookup(repo: &Repo, package: &str, force: bool) -> Result<Option<Package>, String> {
+    let raw = fetch_index(repo, force)?;
+    let (packages, bases) = parse(&raw, repo.base)?;
     match packages.get(package) {
-        Some(node) => package_from(node, &bases).map(Some),
+        Some(node) => package_from(node, &bases, repo.name).map(Some),
         None => Ok(None),
     }
 }
 
-fn package_from(node: &RawPkg, bases: &[String]) -> Result<Package, String> {
+fn package_from(
+    node: &RawPkg,
+    bases: &[String],
+    repo_name: &'static str,
+) -> Result<Package, String> {
     let versions = collect_versions(node);
     if versions.is_empty() {
         return Err("版の情報がありません".to_string());
@@ -321,12 +361,13 @@ fn package_from(node: &RawPkg, bases: &[String]) -> Result<Package, String> {
         categories: meta.categories.unwrap_or_default(),
         versions,
         bases: bases.to_vec(),
+        repo_name,
     })
 }
 
-pub fn search(query: &str, limit: usize, force: bool) -> Result<Vec<Meta>, String> {
-    let raw = fetch_index(force)?;
-    let (packages, _) = parse(&raw)?;
+pub fn search(repo: &Repo, query: &str, limit: usize, force: bool) -> Result<Vec<Meta>, String> {
+    let raw = fetch_index(repo, force)?;
+    let (packages, _) = parse(&raw, repo.base)?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Ok(Vec::new());
@@ -392,7 +433,7 @@ pub fn asset(package: &Package, version: &Version) -> Asset {
         .map(|base| format!("{base}/{file_name}"));
     let url = urls
         .next()
-        .unwrap_or_else(|| format!("{REPO_BASE}/{file_name}"));
+        .unwrap_or_else(|| format!("{}/{}", F_DROID.base, file_name));
     Asset {
         url,
         alt_urls: urls.collect(),
@@ -400,6 +441,7 @@ pub fn asset(package: &Package, version: &Version) -> Asset {
         size: version.size,
         sha256: version.sha256.clone(),
         sha1: String::new(),
+        md5: String::new(),
     }
 }
 

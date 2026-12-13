@@ -580,5 +580,6 @@ pub fn asset(version: &Version) -> Asset {
         size: version.size,
         sha256: String::new(),
         sha1: version.sha1.clone(),
+        md5: String::new(),
     }
 }

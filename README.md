@@ -2,7 +2,7 @@
 
 APK 配布元の CLI/MCP クライアント。
 
-取得元は APKPure と F-Droid です。`--source` で選び、既定は APKPure です。`all` を指定すると両方を検索し、取得は APKPure を優先します。
+取得元は APKPure、F-Droid、Aptoide、および F-Droid 形式のリポジトリです。`--source` で選び、既定は APKPure です。`all` を指定すると主要 3 系統を検索し、取得は APKPure を優先します。
 
 ## インストール
 
@@ -36,7 +36,7 @@ apk-dl get com.termux --out ./downloads
 
 | オプション | 説明 |
 |---|---|
-| `--source <name>` | 取得元。`apkpure`（既定）、`fdroid`、`all` |
+| `--source <name>` | `apkpure`（既定）、`fdroid`、`aptoide`、`all`、`izzy`、`archive`、`guardian` |
 | `--json` | 結果を JSON で表示する |
 | `--limit <n>` | 件数の上限。既定 20 |
 | `--version <v>` | 版を versionCode か versionName で指定する |
@@ -62,6 +62,8 @@ apk-dl get com.termux --out ./downloads
 | 環境変数 | 対応フラグ | 用途 |
 |---|---|---|
 | `APK_DL_HOME` | なし | 状態とキャッシュの保存先を上書きする |
+| `APK_DL_TIMEOUT` | なし | 通信の待ち時間を秒で上書きする。既定 60 |
+| `APK_DL_PROXY` | なし | プロキシを指定する。未設定なら標準の `HTTPS_PROXY` 系を読む |
 
 既定の保存先です。
 
@@ -71,7 +73,7 @@ apk-dl get com.termux --out ./downloads
 | macOS | `~/Library/Application Support/apk-dl/` |
 | Linux | `$XDG_CONFIG_HOME/apk-dl/`。未設定なら `~/.config/apk-dl/` |
 
-APKPure は毎回サーバへ問い合わせます。F-Droid の索引は 75MB 前後あるため、一度取得したものを保存して再利用します。更新は `-f` で行います。F-Droid の取得は公式を先に試し、失敗したときは索引内の HTTPS ミラーを先頭 3 件まで試します。
+APKPure は毎回サーバへ問い合わせます。F-Droid 形式の索引は一度取得したものを保存して再利用し、更新は `-f` で行います。F-Droid の取得は公式を先に試し、失敗したときは索引内の HTTPS ミラーを先頭 3 件まで試します。取得は転送が失敗すると最大 2 回まで再試行し、途中まで書けたファイルは続きから取り直します。
 
 ## MCP
 
