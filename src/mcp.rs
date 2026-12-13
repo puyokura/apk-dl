@@ -1,12 +1,16 @@
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 
 const PROTOCOL: &str = "2024-11-05";
 
 pub fn serve() -> Result<i32, (i32, String)> {
     let (tx, rx) = channel::<String>();
     let writer = Writer::start(rx, tx.clone());
+    let (done_tx, done_rx) = channel::<()>();
+    let active = Arc::new(AtomicUsize::new(0));
 
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -59,9 +63,14 @@ pub fn serve() -> Result<i32, (i32, String)> {
             "tools/call" => {
                 let sender = tx.clone();
                 let owned = request.clone();
+                let active = active.clone();
+                let done = done_tx.clone();
+                active.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
                     let reply = call_tool(&owned, id);
                     let _ = sender.send(reply.to_string());
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    let _ = done.send(());
                 });
             }
             "ping" => writer.send(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
@@ -70,6 +79,15 @@ pub fn serve() -> Result<i32, (i32, String)> {
                 "id": id,
                 "error": {"code": -32601, "message": format!("未対応のメソッドです: {other}")}
             })),
+        }
+    }
+    // 入力が閉じても、走行中のツール呼び出しは応答を書き終えるまで待つ。
+    while active.load(Ordering::SeqCst) > 0 {
+        if done_rx
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .is_err()
+        {
+            break;
         }
     }
     writer.shutdown();
@@ -152,11 +170,12 @@ fn tools() -> Value {
         },
         {
             "name": "download",
-            "description": "APK を取得して保存先を返す。",
+            "description": "APK を取得して保存先を返す。packages で複数指定できる。",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "package": {"type": "string"},
+                    "packages": {"type": "array", "items": {"type": "string"}},
                     "version": {"type": "string"},
                     "source": {"type": "string"},
                     "out": {"type": "string"}
@@ -435,9 +454,22 @@ fn fdroid_asset_value(package: &str, version: &str) -> Result<Option<crate::mode
 }
 
 fn run_download(args: &Value) -> Result<Value, String> {
-    let package = text_of(args, "package");
-    if package.is_empty() {
-        return Err("package が空です".to_string());
+    let mut packages: Vec<String> = Vec::new();
+    if let Some(rows) = args.get("packages").and_then(|v| v.as_array()) {
+        for row in rows {
+            if let Some(name) = row.as_str() {
+                if !name.trim().is_empty() {
+                    packages.push(name.to_string());
+                }
+            }
+        }
+    }
+    if packages.is_empty() {
+        let single = text_of(args, "package");
+        if single.is_empty() {
+            return Err("package が空です".to_string());
+        }
+        packages.push(single);
     }
     let source = source_of(args);
     let version = {
@@ -447,17 +479,6 @@ fn run_download(args: &Value) -> Result<Value, String> {
         } else {
             raw
         }
-    };
-    let asset = match source.as_str() {
-        "apkpure" => apkpure_asset_value(&package, &version)?
-            .ok_or_else(|| format!("{package} は apkpure にありません"))?,
-        "fdroid" => fdroid_asset_value(&package, &version)?
-            .ok_or_else(|| format!("{package} は fdroid にありません"))?,
-        _ => match apkpure_asset_value(&package, &version)? {
-            Some(asset) => asset,
-            None => fdroid_asset_value(&package, &version)?
-                .ok_or_else(|| format!("{package} はどちらの取得元にもありません"))?,
-        },
     };
     let out = {
         let raw = text_of(args, "out");
@@ -472,14 +493,38 @@ fn run_download(args: &Value) -> Result<Value, String> {
         dry_run: false,
         verify: true,
     };
-    let path = crate::download::download(&asset, &options)?;
-    Ok(json!({
-        "package": package,
-        "file": path.display().to_string(),
-        "size": asset.size,
-        "sha1": asset.sha1,
-        "sha256": asset.sha256,
-        "url": asset.url,
-        "mirrors_used": asset.alt_urls.len(),
-    }))
+
+    let mut results: Vec<Value> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for package in &packages {
+        let asset = match source.as_str() {
+            "apkpure" => apkpure_asset_value(package, &version)?
+                .ok_or_else(|| format!("{package} は apkpure にありません")),
+            "fdroid" => fdroid_asset_value(package, &version)?
+                .ok_or_else(|| format!("{package} は fdroid にありません")),
+            _ => match apkpure_asset_value(package, &version)? {
+                Some(asset) => Ok(asset),
+                None => fdroid_asset_value(package, &version)?
+                    .ok_or_else(|| format!("{package} はどちらの取得元にもありません")),
+            },
+        };
+        match asset {
+            Ok(asset) => match crate::download::download(&asset, &options) {
+                Ok(path) => results.push(json!({
+                    "package": package,
+                    "file": path.display().to_string(),
+                    "size": asset.size,
+                    "sha1": asset.sha1,
+                    "sha256": asset.sha256,
+                    "url": asset.url,
+                })),
+                Err(message) => failures.push(format!("{package}: {message}")),
+            },
+            Err(message) => failures.push(message),
+        }
+    }
+    if !failures.is_empty() {
+        return Err(failures.join(" / "));
+    }
+    Ok(json!({"downloads": results}))
 }
