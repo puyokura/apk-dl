@@ -484,39 +484,66 @@ fn cmd_versions(opts: &Opts) -> CliResult {
     Ok(0)
 }
 
-fn cmd_get(opts: &Opts) -> CliResult {
-    let package = opts.first()?;
-    let asset = match opts.source.as_str() {
+fn resolve_asset(package: &str, opts: &Opts) -> Result<model::Asset, (i32, String)> {
+    match opts.source.as_str() {
         "apkpure" => apkpure_asset(package, opts)?
-            .ok_or_else(|| (1, format!("{package} は apkpure にありません")))?,
+            .ok_or_else(|| (1, format!("{package} は apkpure にありません"))),
         "fdroid" => fdroid_asset(package, opts)?
-            .ok_or_else(|| (1, format!("{package} は fdroid にありません")))?,
+            .ok_or_else(|| (1, format!("{package} は fdroid にありません"))),
         _ => match apkpure_asset(package, opts)? {
-            Some(asset) => asset,
+            Some(asset) => Ok(asset),
             None => fdroid_asset(package, opts)?
-                .ok_or_else(|| (1, format!("{package} はどちらの取得元にもありません")))?,
+                .ok_or_else(|| (1, format!("{package} はどちらの取得元にもありません"))),
         },
-    };
+    }
+}
+
+fn cmd_get(opts: &Opts) -> CliResult {
+    let packages: Vec<String> = opts.positional.clone();
+    if packages.is_empty() {
+        return Err((2, "パッケージ名を指定してください".to_string()));
+    }
     let options = download::Options {
         out_dir: opts.out.clone(),
         dry_run: opts.dry_run,
         verify: opts.verify,
     };
-    let path = download::download(&asset, &options).map_err(|e| (3, e))?;
+    let mut results: Vec<serde_json::Value> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for package in &packages {
+        match resolve_asset(package, opts) {
+            Ok(asset) => match download::download(&asset, &options) {
+                Ok(path) => {
+                    if !opts.json {
+                        println!("{}", path.display());
+                    }
+                    results.push(serde_json::json!({
+                        "package": package,
+                        "file": path.display().to_string(),
+                        "size": asset.size,
+                        "sha1": asset.sha1,
+                        "sha256": asset.sha256,
+                        "url": asset.url,
+                    }));
+                }
+                Err(message) => {
+                    eprintln!("apk-dl: {package}: {message}");
+                    failures.push(format!("{package}: {message}"));
+                }
+            },
+            Err((_, message)) => {
+                eprintln!("apk-dl: {package}: {message}");
+                failures.push(format!("{package}: {message}"));
+            }
+        }
+    }
     if opts.json {
-        let value = serde_json::json!({
-            "package": package,
-            "file": path.display().to_string(),
-            "size": asset.size,
-            "sha1": asset.sha1,
-            "sha256": asset.sha256,
-            "url": asset.url,
-        });
-        let text = serde_json::to_string_pretty(&value)
+        let text = serde_json::to_string_pretty(&results)
             .map_err(|e| (6, format!("JSON を作れません: {e}")))?;
         println!("{text}");
-    } else {
-        println!("{}", path.display());
+    }
+    if !failures.is_empty() {
+        return Err((3, format!("{} 件が失敗しました", failures.len())));
     }
     Ok(0)
 }

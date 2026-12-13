@@ -26,7 +26,7 @@ apk-dl get com.termux --out ./downloads
 | `search <query>` | アプリを検索する |
 | `info <package>` | 詳細を表示する |
 | `versions <package>` | 版の一覧を表示する |
-| `get <package>` | APK を保存する |
+| `get <package>...` | APK を保存する。複数指定できる |
 | `sources` | 取得元を一覧する |
 | `mcp` | MCP サーバーを起動する |
 | `version` | バージョンを表示する |
