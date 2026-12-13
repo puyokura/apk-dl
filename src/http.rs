@@ -51,18 +51,57 @@ fn proxy_setting() -> Option<String> {
     None
 }
 
+/// プロキシ URL として使える形か。ureq は不正な文字列もホストとして
+/// 受け取ってしまうため、ここで弾いて直接接続へ落とす。
+fn proxy_url_is_valid(raw: &str) -> bool {
+    let (scheme, rest) = match raw.split_once("://") {
+        Some(pair) => pair,
+        None => return false,
+    };
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "socks4" | "socks4a" | "socks5"
+    ) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (host_port, None),
+    };
+    if host.is_empty() {
+        return false;
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']'))
+    {
+        return false;
+    }
+    if let Some(port) = port {
+        if port.is_empty() || !port.chars().all(|ch| ch.is_ascii_digit()) {
+            return false;
+        }
+    }
+    true
+}
+
 pub fn agent() -> ureq::Agent {
     let timeout = timeout_secs();
-    let mut builder = ureq::AgentBuilder::new()
+    let builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(timeout.min(10)))
         .timeout(Duration::from_secs(timeout))
         .user_agent(USER_AGENT);
-    if let Some(url) = proxy_setting() {
-        if let Ok(proxy) = ureq::Proxy::new(&url) {
-            builder = builder.proxy(proxy);
-        }
+    match proxy_setting() {
+        Some(raw) => match ureq::Proxy::new(&raw) {
+            Ok(proxy) if proxy_url_is_valid(&raw) => builder.proxy(proxy),
+            // 値はあるが使えない。環境変数の自動読み取りも止めて直接接続にする。
+            _ => builder.try_proxy_from_env(false),
+        },
+        None => builder,
     }
-    builder.build()
+    .build()
 }
 
 pub struct Request {

@@ -63,7 +63,7 @@ apk-dl get com.termux --out ./downloads
 |---|---|---|
 | `APK_DL_HOME` | なし | 状態とキャッシュの保存先を上書きする |
 | `APK_DL_TIMEOUT` | なし | 通信の待ち時間を秒で上書きする。既定 60 |
-| `APK_DL_PROXY` | なし | プロキシを指定する。未設定なら標準の `HTTPS_PROXY` 系を読む |
+| `APK_DL_PROXY` | なし | プロキシを指定する。未設定なら標準の `HTTPS_PROXY` 系を読む。使えない値なら直接接続に戻る |
 
 既定の保存先です。
 
