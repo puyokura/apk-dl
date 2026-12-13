@@ -575,6 +575,7 @@ pub fn asset(version: &Version) -> Asset {
     };
     Asset {
         url: version.url.clone(),
+        alt_urls: Vec::new(),
         file_name: name,
         size: version.size,
         sha256: String::new(),

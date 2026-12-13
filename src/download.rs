@@ -31,19 +31,23 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
     fs::create_dir_all(&options.out_dir).map_err(|e| format!("保存先を作成できません: {e}"))?;
 
     let part = target.with_extension("part");
-    let response = http::get(&asset.url).map_err(|e| e.message())?;
-    if response.status != 200 {
-        return Err(format!(
-            "ダウンロードに失敗しました: HTTP {}",
-            response.status
-        ));
+    let sources: Vec<&String> = std::iter::once(&asset.url)
+        .chain(asset.alt_urls.iter())
+        .collect();
+    let mut last_error = String::new();
+    let mut fetched = false;
+    for source in &sources {
+        match write_response(source, &part) {
+            Ok(()) => {
+                fetched = true;
+                break;
+            }
+            Err(message) => last_error = message,
+        }
     }
-
-    let mut file = fs::File::create(&part).map_err(|e| format!("保存先を作成できません: {e}"))?;
-    file.write_all(&response.body)
-        .map_err(|e| format!("保存先に書き込めません: {e}"))?;
-    file.flush().ok();
-    drop(file);
+    if !fetched {
+        return Err(format!("ダウンロードに失敗しました: {last_error}"));
+    }
 
     if options.verify {
         let digest = if !asset.sha1.is_empty() {
@@ -64,8 +68,7 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
             Err(VerifyError::Digest { got, want }) => {
                 let _ = fs::remove_file(&part);
                 return Err(format!(
-                    "{:?} が一致しないため破棄しました: 取得 {got} / 期待 {want}",
-                    digest.map(|d| d.0).unwrap_or("digest")
+                    "ダイジェストが一致しないため破棄しました: 取得 {got} / 期待 {want}"
                 ));
             }
             Err(VerifyError::Io(e)) => {
@@ -77,4 +80,17 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
 
     fs::rename(&part, &target).map_err(|e| format!("保存先を確定できません: {e}"))?;
     Ok(fsutil::absolute(&target))
+}
+
+fn write_response(url: &str, part: &PathBuf) -> Result<(), String> {
+    let response = http::get(url).map_err(|e| e.message())?;
+    if response.status != 200 {
+        return Err(format!("HTTP {}", response.status));
+    }
+    let mut file = fs::File::create(part).map_err(|e| format!("保存先を作成できません: {e}"))?;
+    file.write_all(&response.body)
+        .map_err(|e| format!("保存先に書き込めません: {e}"))?;
+    file.flush().ok();
+    drop(file);
+    Ok(())
 }

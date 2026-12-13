@@ -72,6 +72,8 @@ impl App {
 #[derive(Debug, Clone)]
 pub struct Asset {
     pub url: String,
+    /// 取得に失敗したときに試す代替 URL。同じファイルを別ホストから取る。
+    pub alt_urls: Vec<String>,
     pub file_name: String,
     pub size: u64,
     pub sha256: String,

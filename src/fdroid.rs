@@ -34,6 +34,8 @@ pub struct Package {
     pub web_site: String,
     pub categories: Vec<String>,
     pub versions: Vec<Version>,
+    /// 取得元の base URL。先頭が公式、以降がミラー。
+    pub bases: Vec<String>,
 }
 
 impl Package {
@@ -251,28 +253,58 @@ fn fetch_index(force: bool) -> Result<Vec<u8>, String> {
     Ok(response.body)
 }
 
-fn parse(raw: &[u8]) -> Result<HashMap<String, RawPkg>, String> {
+fn parse(raw: &[u8]) -> Result<(HashMap<String, RawPkg>, Vec<String>), String> {
     #[derive(Deserialize)]
     struct Root {
         #[serde(default)]
         packages: HashMap<String, RawPkg>,
+        #[serde(default)]
+        repo: Option<RawRepo>,
+    }
+    #[derive(Deserialize, Default)]
+    struct RawRepo {
+        #[serde(default)]
+        mirrors: Vec<RawMirror>,
+    }
+    #[derive(Deserialize, Default)]
+    struct RawMirror {
+        #[serde(default)]
+        url: String,
+        #[serde(default)]
+        is_primary: bool,
     }
     let root: Root =
         serde_json::from_slice(raw).map_err(|e| format!("索引を解釈できません: {e}"))?;
-    Ok(root.packages)
+
+    // 公式を先頭に、HTTPS のミラーを 3 件まで。onion は使わない。
+    let mut bases = vec![REPO_BASE.to_string()];
+    if let Some(repo) = &root.repo {
+        let candidates: Vec<&RawMirror> = repo
+            .mirrors
+            .iter()
+            .filter(|m| !m.is_primary && m.url.starts_with("https://") && !m.url.contains(".onion"))
+            .collect();
+        for mirror in candidates.into_iter().take(3) {
+            let base = mirror.url.trim_end_matches('/').to_string();
+            if !bases.contains(&base) {
+                bases.push(base);
+            }
+        }
+    }
+    Ok((root.packages, bases))
 }
 
 /// パッケージを引く。見つからないときは Ok(None)。版が空なら Err。
 pub fn lookup(package: &str, force: bool) -> Result<Option<Package>, String> {
     let raw = fetch_index(force)?;
-    let packages = parse(&raw)?;
+    let (packages, bases) = parse(&raw)?;
     match packages.get(package) {
-        Some(node) => package_from(node).map(Some),
+        Some(node) => package_from(node, &bases).map(Some),
         None => Ok(None),
     }
 }
 
-fn package_from(node: &RawPkg) -> Result<Package, String> {
+fn package_from(node: &RawPkg, bases: &[String]) -> Result<Package, String> {
     let versions = collect_versions(node);
     if versions.is_empty() {
         return Err("版の情報がありません".to_string());
@@ -288,12 +320,13 @@ fn package_from(node: &RawPkg) -> Result<Package, String> {
         web_site: meta.web_site.unwrap_or_default(),
         categories: meta.categories.unwrap_or_default(),
         versions,
+        bases: bases.to_vec(),
     })
 }
 
 pub fn search(query: &str, limit: usize, force: bool) -> Result<Vec<Meta>, String> {
     let raw = fetch_index(force)?;
-    let packages = parse(&raw)?;
+    let (packages, _) = parse(&raw)?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Ok(Vec::new());
@@ -353,9 +386,14 @@ fn rank_of(package: &str, name: &str, needle: &str) -> u8 {
 
 pub fn asset(package: &Package, version: &Version) -> Asset {
     let file_name = version.file_name.trim_start_matches('/').to_string();
-    let _ = package;
+    let mut urls = package
+        .bases
+        .iter()
+        .map(|base| format!("{base}/{file_name}"));
+    let url = urls.next().unwrap_or_else(|| format!("{REPO_BASE}/{file_name}"));
     Asset {
-        url: format!("{REPO_BASE}/{file_name}"),
+        url,
+        alt_urls: urls.collect(),
         file_name: fsutil::safe_filename(&file_name),
         size: version.size,
         sha256: version.sha256.clone(),
