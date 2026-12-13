@@ -53,6 +53,8 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
             Some(("sha1", asset.sha1.as_str()))
         } else if !asset.sha256.is_empty() {
             Some(("sha256", asset.sha256.as_str()))
+        } else if !asset.md5.is_empty() {
+            Some(("md5", asset.md5.as_str()))
         } else {
             None
         };
@@ -81,11 +83,26 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
     Ok(fsutil::absolute(&target))
 }
 
+/// 1 つの取得元から保存先へ書く。転送の失敗は最大 2 回まで再試行し、
+/// 途中まで書けていれば Range で続きから取り直す。
 fn write_response(url: &str, part: &PathBuf) -> Result<(), String> {
-    let (status, _) = http::fetch_to_file(url, &[], part).map_err(|e| e.message())?;
-    if status != 200 {
-        let _ = fs::remove_file(part);
-        return Err(format!("HTTP {status}"));
+    let mut last_error = String::new();
+    for attempt in 0..3 {
+        let resume = attempt > 0;
+        match http::fetch_to_file(url, &[], part, resume) {
+            Ok((200, _)) | Ok((206, _)) => return Ok(()),
+            Ok((status, _)) => {
+                let _ = fs::remove_file(part);
+                return Err(format!("HTTP {status}"));
+            }
+            Err(error) => {
+                last_error = error.message();
+                if attempt == 2 {
+                    break;
+                }
+            }
+        }
     }
-    Ok(())
+    let _ = fs::remove_file(part);
+    Err(last_error)
 }

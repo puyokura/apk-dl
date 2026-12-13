@@ -23,12 +23,46 @@ impl HttpError {
     }
 }
 
+/// 上書きできる待ち時間。`APK_DL_TIMEOUT` は秒。
+fn timeout_secs() -> u64 {
+    std::env::var("APK_DL_TIMEOUT")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(60)
+}
+
+/// `APK_DL_PROXY` を優先し、無ければ標準の `HTTPS_PROXY` 系を読む。
+fn proxy_setting() -> Option<String> {
+    for key in [
+        "APK_DL_PROXY",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim().to_string();
+            if !trimmed.is_empty() {
+                return Some(trimmed);
+            }
+        }
+    }
+    None
+}
+
 pub fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
-        .user_agent(USER_AGENT)
-        .build()
+    let timeout = timeout_secs();
+    let mut builder = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(timeout.min(10)))
+        .timeout(Duration::from_secs(timeout))
+        .user_agent(USER_AGENT);
+    if let Some(url) = proxy_setting() {
+        if let Ok(proxy) = ureq::Proxy::new(&url) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder.build()
 }
 
 pub struct Request {
@@ -120,17 +154,36 @@ pub fn fetch_to_file(
     url: &str,
     headers: &[(String, String)],
     target: &std::path::Path,
+    resume: bool,
 ) -> Result<(u16, u64), HttpError> {
+    let offset = if resume {
+        std::fs::metadata(target).map(|m| m.len()).unwrap_or(0)
+    } else {
+        0
+    };
     let agent = agent();
     let mut req = agent.get(url);
     for (key, value) in headers {
         req = req.set(key, value);
     }
-    let resp = req.call().map_err(|e| classify(e, url))?;
+    if offset > 0 {
+        req = req.set("Range", &format!("bytes={offset}-"));
+    }
+    let resp = match req.call() {
+        Ok(response) => response,
+        Err(ureq::Error::Status(_code, response)) => response,
+        Err(ureq::Error::Transport(t)) => return Err(HttpError::Transport(t.to_string())),
+    };
     let status = resp.status();
     let mut reader = resp.into_reader();
-    let mut file =
-        std::fs::File::create(target).map_err(|e| HttpError::Transport(e.to_string()))?;
+    let mut file = if status == 206 && offset > 0 {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(target)
+            .map_err(|e| HttpError::Transport(e.to_string()))?
+    } else {
+        std::fs::File::create(target).map_err(|e| HttpError::Transport(e.to_string()))?
+    };
     let copied =
         std::io::copy(&mut reader, &mut file).map_err(|e| HttpError::Transport(e.to_string()))?;
     Ok((status, copied))

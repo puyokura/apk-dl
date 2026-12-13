@@ -42,9 +42,21 @@ pub fn digest_file(path: &Path, algo: &str) -> io::Result<String> {
             }
             Ok(hex(&hasher.finalize()))
         }
-        _ => {
+        "sha1" => {
             use sha1::{Digest, Sha1};
             let mut hasher = Sha1::new();
+            loop {
+                let n = file.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+            }
+            Ok(hex(&hasher.finalize()))
+        }
+        _ => {
+            use md5::{Digest, Md5};
+            let mut hasher = Md5::new();
             loop {
                 let n = file.read(&mut buf)?;
                 if n == 0 {

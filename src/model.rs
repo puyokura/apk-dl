@@ -78,4 +78,5 @@ pub struct Asset {
     pub size: u64,
     pub sha256: String,
     pub sha1: String,
+    pub md5: String,
 }
