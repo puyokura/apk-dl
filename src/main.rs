@@ -37,7 +37,7 @@ apk-dl - APK の CLI/MCP クライアント
   izzy                  IzzyOnDroid リポジトリ
   archive               F-Droid Archive
   guardian              Guardian Project リポジトリ
-  all                   両方を検索する。取得は APKPure を優先
+  all                   主要 3 系統を検索。取得は APKPure を優先
 
 共通オプション:
   --source <name>   取得元。apkpure (既定) / fdroid / aptoide / all / izzy / archive / guardian
@@ -253,7 +253,7 @@ fn cmd_sources(opts: &Opts) -> CliResult {
         ("izzy", "index-v2", "IzzyOnDroid"),
         ("archive", "index-v2", "F-Droid Archive"),
         ("guardian", "index-v2", "Guardian Project"),
-        ("all", "both", "両方を検索。取得は APKPure を優先"),
+        ("all", "both", "主要 3 系統を検索。取得は APKPure を優先"),
     ];
     if opts.json {
         let values: Vec<serde_json::Value> = rows
