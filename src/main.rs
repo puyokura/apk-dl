@@ -303,7 +303,10 @@ fn apkpure_info(package: &str, opts: &Opts) -> Result<Option<App>, (i32, String)
     };
     let chosen = select_version(&detail.versions, &detail.latest, &opts.version);
     if chosen.is_none() && !is_latest(&opts.version) {
-        return Err((1, format!("{package} に版 {} はありません", opts.version.trim())));
+        return Err((
+            1,
+            format!("{package} に版 {} はありません", opts.version.trim()),
+        ));
     }
     Ok(Some(detail.to_app(chosen)))
 }
@@ -315,7 +318,10 @@ fn fdroid_info(package: &str, opts: &Opts) -> Result<Option<App>, (i32, String)>
     };
     let chosen = found.version(&opts.version);
     if chosen.is_none() && !is_latest(&opts.version) {
-        return Err((1, format!("{package} に版 {} はありません", opts.version.trim())));
+        return Err((
+            1,
+            format!("{package} に版 {} はありません", opts.version.trim()),
+        ));
     }
     let version = match chosen {
         Some(value) => value,

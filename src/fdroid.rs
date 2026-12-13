@@ -390,7 +390,9 @@ pub fn asset(package: &Package, version: &Version) -> Asset {
         .bases
         .iter()
         .map(|base| format!("{base}/{file_name}"));
-    let url = urls.next().unwrap_or_else(|| format!("{REPO_BASE}/{file_name}"));
+    let url = urls
+        .next()
+        .unwrap_or_else(|| format!("{REPO_BASE}/{file_name}"));
     Asset {
         url,
         alt_urls: urls.collect(),
