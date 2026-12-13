@@ -2,7 +2,6 @@ use crate::fsutil::{self, VerifyError};
 use crate::http;
 use crate::model::Asset;
 use std::fs;
-use std::io::Write;
 use std::path::PathBuf;
 
 pub struct Options {
@@ -83,14 +82,10 @@ pub fn download(asset: &Asset, options: &Options) -> Result<PathBuf, String> {
 }
 
 fn write_response(url: &str, part: &PathBuf) -> Result<(), String> {
-    let response = http::get(url).map_err(|e| e.message())?;
-    if response.status != 200 {
-        return Err(format!("HTTP {}", response.status));
+    let (status, _) = http::fetch_to_file(url, &[], part).map_err(|e| e.message())?;
+    if status != 200 {
+        let _ = fs::remove_file(part);
+        return Err(format!("HTTP {status}"));
     }
-    let mut file = fs::File::create(part).map_err(|e| format!("保存先を作成できません: {e}"))?;
-    file.write_all(&response.body)
-        .map_err(|e| format!("保存先に書き込めません: {e}"))?;
-    file.flush().ok();
-    drop(file);
     Ok(())
 }

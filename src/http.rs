@@ -115,6 +115,27 @@ pub fn get(url: &str) -> Result<Response, HttpError> {
     Request::get(url).send()
 }
 
+/// 応答を保存先へ流し込む。全体をメモリに載せない。
+pub fn fetch_to_file(
+    url: &str,
+    headers: &[(String, String)],
+    target: &std::path::Path,
+) -> Result<(u16, u64), HttpError> {
+    let agent = agent();
+    let mut req = agent.get(url);
+    for (key, value) in headers {
+        req = req.set(key, value);
+    }
+    let resp = req.call().map_err(|e| classify(e, url))?;
+    let status = resp.status();
+    let mut reader = resp.into_reader();
+    let mut file =
+        std::fs::File::create(target).map_err(|e| HttpError::Transport(e.to_string()))?;
+    let copied =
+        std::io::copy(&mut reader, &mut file).map_err(|e| HttpError::Transport(e.to_string()))?;
+    Ok((status, copied))
+}
+
 pub fn human_size(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
