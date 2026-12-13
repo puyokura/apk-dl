@@ -244,7 +244,11 @@ fn run_search(args: &Value) -> Result<Value, String> {
             .unwrap_or_default();
     }
     if source != "apkpure" && (limit == 0 || rows.len() < limit) {
-        let want = if limit == 0 { usize::MAX } else { limit - rows.len() };
+        let want = if limit == 0 {
+            usize::MAX
+        } else {
+            limit - rows.len()
+        };
         let metas = crate::fdroid::search(&query, want, false)?;
         let known: Vec<String> = rows
             .iter()
@@ -388,7 +392,10 @@ fn run_versions(args: &Value) -> Result<Value, String> {
     Ok(Value::Array(rows))
 }
 
-fn apkpure_asset_value(package: &str, version: &str) -> Result<Option<crate::model::Asset>, String> {
+fn apkpure_asset_value(
+    package: &str,
+    version: &str,
+) -> Result<Option<crate::model::Asset>, String> {
     let detail = match crate::apkpure::detail(package)? {
         Some(detail) => detail,
         None => return Ok(None),
